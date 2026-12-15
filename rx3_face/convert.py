@@ -1,10 +1,10 @@
-"""FC 26 LOD0 conversion. Input objects are in rest pose."""
+"""FC 26 multi-LOD conversion. Input objects are in rest pose."""
 from collections import defaultdict
 from pathlib import Path
 import bpy
 from mathutils import Matrix
 from mathutils.kdtree import KDTree
-from .importer import populate
+from .importer import populate, hairlod_file, fc_name
 from .reader import parse
 
 
@@ -132,23 +132,13 @@ def transfer_hair(head, obj, mode):
         raise ValueError("Missing hair weights after interpolation")
 
 
-def hairlod_file(hair, explicit):
-    if explicit:
-        return Path(explicit)
-    name = "hairlod" + hair.name[4:]
-    for folder in (hair.parent, hair.parent.parent / "hairlod"):
-        if (folder / name).is_file():
-            return folder / name
-    raise FileNotFoundError("Select the Hair LOD RX3 file")
-
-
-def prepare_eyes(part, year):
+def prepare_eyes(mesh, year):
     if year == "AUTO":
-        year = "16" if "t1" in part.channels else "14"
+        year = "16" if len(mesh.uv_layers) > 1 else "14"
     factor = {"14": 2, "15": 2, "16": 0.4}[year]
-    part.channels["t0"] = [
-        (.5 + (u-.5)*factor, .5 + (v-.5)*factor)
-        for u, v in part.channels["t0"]]
+    for item in mesh.uv_layers[0].uv:
+        u, v = item.vector
+        item.vector = (.5 + (u-.5)*factor, .5 + (v-.5)*factor)
 
 
 def reduce_mesh(obj, triangles):
@@ -197,7 +187,6 @@ def convert(head_path, hair_path, reference, output, hair_mode="NEAREST",
         raise ValueError("Expected head_ID_0.rx3")
     player = tokens[1]
     head_part, eyes = parse(head_path.read_bytes())
-    prepare_eyes(eyes, year)
     hair = parse(hair_path.read_bytes())
     if len(hair) not in (1, 2):
         raise ValueError("Expected haircap with optional hair in hair RX3")
@@ -217,49 +206,49 @@ def convert(head_path, hair_path, reference, output, hair_mode="NEAREST",
             obj.name = "Reference_" + obj.name
             obj.data.name = "Reference_" + obj.data.name
 
-    def add(kind, level, part=None, base=None, triangles=None):
-        file = {"eyes": "head", "hairlod": "hair"}.get(kind, kind)
-        name = f"{kind}_mat:{file}_{player}_0_0_mesh_lod.{level:03d}"
-        if base is None:
-            mesh = bpy.data.meshes.new(name)
-            obj = bpy.data.objects.new(name, mesh)
-        else:
-            obj = base.copy()
-            obj.data = base.data.copy()
-            obj.modifiers.clear()
-        bpy.context.collection.objects.link(obj)
-        if base is not None:
-            reduce_mesh(obj, triangles)
-        else:
-            populate(obj, part)
-            if kind == "head":
-                bind(obj, ref)
-            elif kind == "eyes":
-                obj.vertex_groups.new(name="Head").add(list(range(len(mesh.vertices))), 1, "REPLACE")
-            else:
-                transfer_hair(head, obj, hair_mode)
-                obj.data.color_attributes.new(name="VColor1", type="BYTE_COLOR", domain="CORNER")
-            layers = obj.data.uv_layers
-            layers[0].name = "UVChannel0"
-            if len(layers) == 1:
-                layers.new(name="UVChannel1", do_init=True)
-            else:
-                layers[1].name = "UVChannel1"
-        obj.modifiers.new("Armature", "ARMATURE").object = rig
-        groups[file].append(obj)
-        names[obj] = name
-        return obj
-
-    names = {}
-    head = add("head", 0, head_part)
-    add("head", 1, base=head, triangles=1410)
-    add("head", 2, base=head, triangles=636)
-    eye = add("eyes", 0, eyes)
-    add("eyes", 1, base=eye, triangles=32)
+    # Build and smooth every RX3 mesh before any projection, binding or reduction.
+    originals = [("head", 0, head_part), ("eyes", 0, eyes)]
     if len(hair) == 2:
-        add("hair", 0, hair[0])
-    add("hairlod", len(hair)-1, lod)
-    add("haircap", 0, hair[-1])
+        originals.append(("hair", 0, hair[0]))
+    originals.extend([("hairlod", len(hair)-1, lod), ("haircap", 0, hair[-1])])
+    names = {}
+    for kind, level, part in originals:
+        name = fc_name(player, kind, level)
+        obj = bpy.data.objects.new(name, bpy.data.meshes.new(name))
+        bpy.context.collection.objects.link(obj)
+        populate(obj, part)
+        names[obj] = name
+
+    head = next(iter(names))
+    for (kind, level, _), obj in zip(originals, list(names), strict=True):
+        file = {"eyes": "head", "hairlod": "hair"}.get(kind, kind)
+        if kind == "head":
+            bind(head, ref)
+        elif kind == "eyes":
+            prepare_eyes(obj.data, year)
+            obj.vertex_groups.new(name="Head").add(list(range(len(obj.data.vertices))), 1, "REPLACE")
+        else:
+            transfer_hair(head, obj, hair_mode)
+            obj.data.color_attributes.new(name="VColor1", type="BYTE_COLOR", domain="CORNER")
+        layers = obj.data.uv_layers
+        layers[0].name = "UVChannel0"
+        if len(layers) == 1:
+            layers.new(name="UVChannel1", do_init=True)
+        else:
+            layers[1].name = "UVChannel1"
+        groups[file].append(obj)
+        targets = {"head": (1410, 636), "eyes": (32,)}.get(kind, ())
+        for index, triangles in enumerate(targets, 1):
+            reduced = obj.copy()
+            reduced.data = obj.data.copy()
+            bpy.context.collection.objects.link(reduced)
+            reduce_mesh(reduced, triangles)
+            names[reduced] = fc_name(player, kind, index)
+            groups[file].append(reduced)
+
+    for obj in names:
+        obj.data.shade_smooth()
+        obj.modifiers.new("Armature", "ARMATURE").object = rig
 
     # Translate once after LOD generation and weight transfer to keep both invariant.
     if any(model_offset):
@@ -290,7 +279,7 @@ def convert(head_path, hair_path, reference, output, hair_mode="NEAREST",
 
 class RX3_OT_convert(bpy.types.Operator):
     bl_idname = "rx3.convert_fc26"
-    bl_label = "Convert RX3 to FC 26"
+    bl_label = "Convert RX3 to FC 26 (v0.5.2)"
     bl_options = {"UNDO"}
 
     head: bpy.props.StringProperty(name="Head RX3", subtype="FILE_PATH")
@@ -327,7 +316,12 @@ class RX3_OT_convert(bpy.types.Operator):
         for obj in set(bpy.data.objects)-before-keep:
             if obj.type == "MESH":
                 obj.hide_set(True)
-        self.report({"INFO"}, "Exported head.fbx, hair.fbx and haircap.fbx")
+        bpy.ops.object.select_all(action="DESELECT")
+        for obj in result:
+            obj.select_set(True)
+        context.view_layer.objects.active = result[0]
+        self.report({"INFO"}, f"v0.5.2: head.fbx (3 head + 2 eyes), hair.fbx "
+                              f"({len(result)-6} incl. Hair LOD), haircap.fbx (1)")
         return {"FINISHED"}
 
 

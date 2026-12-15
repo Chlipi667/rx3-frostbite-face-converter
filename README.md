@@ -1,12 +1,16 @@
-# RX3 Frostbite Face Converter v0.5.1
+# RX3 Frostbite Face Converter v0.5.2
 
 Konwersja głowy, oczu, włosów i haircapu z FIFA 14–16 do trzech plików FBX ze szkieletem FC 26.
 
 **[Pobierz dodatek do Blendera 5.2 / 5.3](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/main/RX3_Face_Importer.zip)**
 
-## Instalacja i import
+## Instalacja i aktualizacja
 
-Prototyp do Blendera 5.2 i 5.3. Wybierz **Edit → Preferences → Add-ons → menu w prawym górnym rogu → Install from Disk**, wskaż RX3_Face_Importer.zip i włącz dodatek. W trybie Object Mode użyj **File → Import → FIFA Face / Hair (.rx3)**. Zaznacz jeden lub kilka modeli z tego samego katalogu. Pomiń pliki tekstur. Domyślnie indeksy są listą trójkątów. Włącz Triangle strip wyłącznie dla modeli zapisanych w tym układzie.
+1. Pobierz powyższą paczkę RX3_Face_Importer.zip. W **Edit → Preferences → Add-ons → Install from Disk** wybierz ZIP, zezwól na zastąpienie poprzedniej wersji i włącz **RX3 Frostbite Face Converter**.
+2. W trybie Object Mode sprawdź nazwę polecenia **File → Import → Convert RX3 to FC 26 (v0.5.2)**. Jest też dostępne w **File → Export**. Jeżeli po aktualizacji nadal widzisz polecenie bez numeru, zamknij wszystkie okna Blendera i uruchom go ponownie.
+3. Do pełnej konwersji użyj tego polecenia bez wcześniejszego importowania siatek. Wybierz pusty katalog wynikowy. Po eksporcie dodatek zaznaczy wszystkie utworzone siatki i poda liczbę części w każdym FBX.
+
+**RX3 Preview Only (v0.5.2)** służy wyłącznie do podglądu geometrii i UV. Rozpoznaje nazwy FC 26, importuje oczy z head RX3 i domyślnie wyszukuje pasujący hairlod przy imporcie hair RX3. Podgląd nie generuje dodatkowych LOD-ów ani wag. Wygładzanie Shade Smooth jest stosowane na wszystkich siatkach źródłowych przed konwersją.
 
 Każda część trafia do osobnego obiektu z numerem od zera. Importer zachowuje kolejność części bez zgadywania, która jest haircapem. Pozycje przelicza na (x, -z, y)/100, UV na (u, 1-v). Import legacy zachowuje tylko geometrię i warstwy UV. Konwersja wykorzystuje wagi i szkielet z referencyjnej głowy FC 26.
 
@@ -18,7 +22,7 @@ Budowa paczki z katalogu repozytorium przez `zip RX3_Face_Importer.zip rx3_face/
 
 ## Konwersja do FC 26
 
-W Blenderze 5.2 lub 5.3 w nowej scenie w trybie obiektowym wybierz **File → Export → Convert RX3 to FC 26**. Podaj head RX3, hair RX3 (z haircapem), hairlod RX3, referencyjny FBX głowy FC 26 oraz pusty katalog. Dodatek wybiera największą siatkę head_mat: i zachowuje jej szkielet. Po konwersji ukrywa referencyjne siatki. Alternatywnie po pobraniu źródeł:
+W Blenderze 5.2 lub 5.3 w nowej scenie w trybie obiektowym wybierz **File → Export → Convert RX3 to FC 26 (v0.5.2)**. Podaj head RX3, hair RX3 (z haircapem), hairlod RX3, referencyjny FBX głowy FC 26 oraz pusty katalog. Dodatek wybiera największą siatkę head_mat: i zachowuje jej szkielet. Po konwersji ukrywa referencyjne siatki. Alternatywnie po pobraniu źródeł:
 
 ```
 blender --background --factory-startup --python-exit-code 1 --python convert_fc26.py -- head.rx3 hair.rx3 reference.fbx output
@@ -77,3 +81,5 @@ Test w osobnym procesie Pythona z bpy: `python check_conversion.py /ścieżka/FA
 - [v0.3](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.3/RX3_Face_Importer.zip) — Konwersja do FC 26
 
 - [v0.4](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.4/RX3_Face_Importer.zip) — wybór transferu wag włosów
+
+Test aktualizacji dodatku w osobnym procesie Pythona z bpy: `python check_upgrade.py poprzednia_wersja.zip RX3_Face_Importer.zip`.

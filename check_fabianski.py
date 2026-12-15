@@ -20,12 +20,21 @@ try:
         assert len(paths) == 3
         for path in paths:
             kind = path.stem.split("_")[0]
-            before = set(bpy.data.objects)
+            if kind == "hairlod":
+                continue  # Automatically loaded with hair.
             assert bpy.ops.import_scene.rx3_face(filepath=str(path)) == {"FINISHED"}
-            objects = sorted(set(bpy.data.objects) - before, key=lambda o: o.name)
+        for path in paths:
+            kind = path.stem.split("_")[0]
             parts = parse(path.read_bytes())
-            assert len(objects) == len(parts) == len(expected[kind])
-            for i, (obj, part) in enumerate(zip(objects, parts)):
+            assert len(parts) == len(expected[kind])
+            roles = {"head": ["head", "eyes"], "hair": ["hair", "haircap"], "hairlod": ["hairlod"]}
+            for i, part in enumerate(parts):
+                role = roles[kind][i]
+                file = {"eyes": "head", "hairlod": "hair"}.get(role, role)
+                level = 1 if role == "hairlod" else 0
+                name = f"{role}_mat:{file}_164835_0_0_mesh_lod.{level:03d}"
+                obj = bpy.data.objects[name]
+                assert obj.data.name == name and all(p.use_smooth for p in obj.data.polygons)
                 mesh = obj.data
                 nv, nf, nu = expected[kind][i]
                 if year == "16" and kind == "head" and i == 1:
@@ -41,6 +50,11 @@ try:
                         assert tuple(layer.uv[loop.index].vector) == (u, 1-v)
                 if kind == "head" and i == 0:
                     heads[year] = {tuple(x.vector) for x in mesh.uv_layers[0].uv}
+        for obj in list(bpy.data.objects):
+            if obj.type == "MESH" and "_mat:" in obj.name:
+                mesh = obj.data
+                bpy.data.objects.remove(obj, do_unlink=True)
+                bpy.data.meshes.remove(mesh)
 finally:
     rx3_face.unregister()
 

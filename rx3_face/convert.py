@@ -6,6 +6,7 @@ from mathutils import Matrix
 from mathutils.kdtree import KDTree
 from .importer import populate, hairlod_file, fc_name
 from .reader import parse
+from .neck import PIVOT, SCALE, INFLUENCE
 
 
 def layout(mesh):
@@ -132,10 +133,36 @@ def transfer_hair(head, obj, mode):
         raise ValueError("Missing hair weights after interpolation")
 
 
+def source_year(head, eyes):
+    if "t1" in eyes.channels:
+        return "16"
+    if head.bone_index_format == "4u8":
+        return "14"
+    if head.bone_index_format == "4u16":
+        return "15"
+    raise ValueError("Cannot detect FIFA edition. Select Source game manually.")
+
+
+def align_legacy(originals, year):
+    if year == "16":
+        return
+    shift = -.02787 if year == "14" else 0
+    for kind, _, part in originals:
+        if kind == "head":
+            keys = [tuple(round(t*65536) for t in uv) for uv in part.channels["t0"]]
+            if not INFLUENCE.keys() <= set(keys):
+                raise ValueError("Unrecognized neck UV layout. Cannot protect the neck.")
+            weights = [INFLUENCE.get(key, 1) for key in keys]
+        else:
+            weights = [1] * len(part.positions)
+        for i, ((x, y, z), weight) in enumerate(zip(part.positions, weights, strict=True)):
+            translated = (x, y+shift, z)
+            part.positions[i] = tuple(v + weight*(SCALE-1)*(v-center)
+                                      for v, center in zip(translated, PIVOT))
+
+
 def prepare_eyes(mesh, year):
-    if year == "AUTO":
-        year = "16" if len(mesh.uv_layers) > 1 else "14"
-    factor = {"14": 2, "15": 2, "16": 0.4}[year]
+    factor = {"14": 1.66667, "15": 1.66667, "16": .75}[year]
     for item in mesh.uv_layers[0].uv:
         u, v = item.vector
         item.vector = (.5 + (u-.5)*factor, .5 + (v-.5)*factor)
@@ -211,6 +238,9 @@ def convert(head_path, hair_path, reference, output, hair_mode="NEAREST",
     if len(hair) == 2:
         originals.append(("hair", 0, hair[0]))
     originals.extend([("hairlod", len(hair)-1, lod), ("haircap", 0, hair[-1])])
+    if year == "AUTO":
+        year = source_year(head_part, eyes)
+    align_legacy(originals, year)
     names = {}
     for kind, level, part in originals:
         name = fc_name(player, kind, level)
@@ -279,14 +309,14 @@ def convert(head_path, hair_path, reference, output, hair_mode="NEAREST",
 
 class RX3_OT_convert(bpy.types.Operator):
     bl_idname = "rx3.convert_fc26"
-    bl_label = "Convert RX3 to FC 26 (v0.5.2)"
+    bl_label = "Convert RX3 to FC 26 (v0.6.0)"
     bl_options = {"UNDO"}
 
     head: bpy.props.StringProperty(name="Head RX3", subtype="FILE_PATH")
     hair: bpy.props.StringProperty(name="Hair RX3", subtype="FILE_PATH")
     hairlod: bpy.props.StringProperty(name="Hair LOD RX3 (auto if empty)", subtype="FILE_PATH")
     year: bpy.props.EnumProperty(name="Source game", items=[
-        ("AUTO", "Auto (eye UV layers)", ""), ("14", "FIFA 14", ""),
+        ("AUTO", "Auto (RX3 layout)", ""), ("14", "FIFA 14", ""),
         ("15", "FIFA 15", ""), ("16", "FIFA 16", "")])
     model_offset: bpy.props.FloatVectorProperty(name="Model XYZ offset", size=3, precision=5)
     reference: bpy.props.StringProperty(name="FC 26 Head FBX", subtype="FILE_PATH")
@@ -320,7 +350,7 @@ class RX3_OT_convert(bpy.types.Operator):
         for obj in result:
             obj.select_set(True)
         context.view_layer.objects.active = result[0]
-        self.report({"INFO"}, f"v0.5.2: head.fbx (3 head + 2 eyes), hair.fbx "
+        self.report({"INFO"}, f"v0.6.0: head.fbx (3 head + 2 eyes), hair.fbx "
                               f"({len(result)-6} incl. Hair LOD), haircap.fbx (1)")
         return {"FINISHED"}
 

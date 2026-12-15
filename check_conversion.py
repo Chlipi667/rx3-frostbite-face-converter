@@ -24,6 +24,20 @@ def cap_only(data):
     return data
 
 
+def head_positions(year):
+    return parse(next((root/year).rglob("head_*.rx3")).read_bytes())[0]
+
+
+old, new = head_positions("15"), head_positions("16")
+target = dict(zip(new.channels["t0"], new.positions))
+fixed = {uv for uv, pos in zip(old.channels["t0"], old.positions)
+         if sum((a-b)**2 for a, b in zip(pos, target[uv])) <= 1e-8}
+assert len(fixed) == 213
+top = max(p[2] for p in new.positions)
+pivot = (0, -.05095, 1.7158)
+scale_xyz = (top-pivot[2])/(max(p[2] for p in old.positions)-pivot[2])
+
+
 def verify(obj, kind, part, year):
     mesh = obj.data
     assert len(obj.find_armature().data.bones) == 368
@@ -46,14 +60,29 @@ def verify(obj, kind, part, year):
         assert len(obj.vertex_groups) == 151
     assert len(mesh.vertices) == len(part.positions)
     assert len(mesh.polygons) == len(part.faces)
+    if kind == "head":
+        assert abs(max((obj.matrix_world @ v.co).z for v in mesh.vertices)-top) < 1e-6
     for v, point in zip(mesh.vertices, part.positions):
-        assert max(abs(x-y) for x,y in zip(obj.matrix_world @ v.co, point)) < 1e-5
+        x, y, z = point
+        expected = (x, y-.02787 if year == "14" else y, z)
+        if year != "16":
+            if kind != "head" or z > 1.70:
+                expected = tuple(c+(q-c)*scale_xyz for q, c in zip(expected, pivot))
+            elif part.channels["t0"][v.index] not in fixed:
+                # The transition may move only along the ray through the pivot.
+                from mathutils import Vector
+                ray = Vector(expected)-Vector(pivot)
+                move = obj.matrix_world @ v.co-Vector(expected)
+                assert move.cross(ray).length < 1e-6
+                assert -1e-6 <= move.dot(ray) <= ray.length_squared*(scale_xyz-1)+1e-6
+                continue
+        assert max(abs(x-y) for x,y in zip(obj.matrix_world @ v.co, expected)) < 1e-6
     for j, layer in enumerate(mesh.uv_layers):
         channel = part.channels.get(f"t{j}", part.channels["t0"])
         for loop in mesh.loops:
             u, v = channel[loop.vertex_index]
             if kind == "eyes" and (j == 0 or "t1" not in part.channels):
-                scale = .4 if year == "16" else 2
+                scale = .75 if year == "16" else 1.66667
                 u, v = .5+(u-.5)*scale, .5+(v-.5)*scale
             x, y = layer.uv[loop.index].vector
             assert abs(x-u) < 1e-6 and abs(y-(1-v)) < 1e-6, (kind, j, x, y, u, v)

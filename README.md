@@ -1,4 +1,4 @@
-# RX3 Frostbite Face Converter v0.5.2
+# RX3 Frostbite Face Converter v0.6.0
 
 Konwersja głowy, oczu, włosów i haircapu z FIFA 14–16 do trzech plików FBX ze szkieletem FC 26.
 
@@ -7,10 +7,10 @@ Konwersja głowy, oczu, włosów i haircapu z FIFA 14–16 do trzech plików FBX
 ## Instalacja i aktualizacja
 
 1. Pobierz powyższą paczkę RX3_Face_Importer.zip. W **Edit → Preferences → Add-ons → Install from Disk** wybierz ZIP, zezwól na zastąpienie poprzedniej wersji i włącz **RX3 Frostbite Face Converter**.
-2. W trybie Object Mode sprawdź nazwę polecenia **File → Import → Convert RX3 to FC 26 (v0.5.2)**. Jest też dostępne w **File → Export**. Jeżeli po aktualizacji nadal widzisz polecenie bez numeru, zamknij wszystkie okna Blendera i uruchom go ponownie.
+2. W trybie Object Mode sprawdź nazwę polecenia **File → Import → Convert RX3 to FC 26 (v0.6.0)**. Jest też dostępne w **File → Export**. Jeżeli po aktualizacji nadal widzisz polecenie bez numeru, zamknij wszystkie okna Blendera i uruchom go ponownie.
 3. Do pełnej konwersji użyj tego polecenia bez wcześniejszego importowania siatek. Wybierz pusty katalog wynikowy. Po eksporcie dodatek zaznaczy wszystkie utworzone siatki i poda liczbę części w każdym FBX.
 
-**RX3 Preview Only (v0.5.2)** służy wyłącznie do podglądu geometrii i UV. Rozpoznaje nazwy FC 26, importuje oczy z head RX3 i domyślnie wyszukuje pasujący hairlod przy imporcie hair RX3. Podgląd nie generuje dodatkowych LOD-ów ani wag. Wygładzanie Shade Smooth jest stosowane na wszystkich siatkach źródłowych przed konwersją.
+**RX3 Preview Only (v0.6.0)** służy wyłącznie do podglądu geometrii i UV. Rozpoznaje nazwy FC 26, importuje oczy z head RX3 i domyślnie wyszukuje pasujący hairlod przy imporcie hair RX3. Podgląd nie generuje dodatkowych LOD-ów ani wag. Wygładzanie Shade Smooth jest stosowane na wszystkich siatkach źródłowych przed konwersją.
 
 Każda część trafia do osobnego obiektu z numerem od zera. Importer zachowuje kolejność części bez zgadywania, która jest haircapem. Pozycje przelicza na (x, -z, y)/100, UV na (u, 1-v). Import legacy zachowuje tylko geometrię i warstwy UV. Konwersja wykorzystuje wagi i szkielet z referencyjnej głowy FC 26.
 
@@ -22,7 +22,7 @@ Budowa paczki z katalogu repozytorium przez `zip RX3_Face_Importer.zip rx3_face/
 
 ## Konwersja do FC 26
 
-W Blenderze 5.2 lub 5.3 w nowej scenie w trybie obiektowym wybierz **File → Export → Convert RX3 to FC 26 (v0.5.2)**. Podaj head RX3, hair RX3 (z haircapem), hairlod RX3, referencyjny FBX głowy FC 26 oraz pusty katalog. Dodatek wybiera największą siatkę head_mat: i zachowuje jej szkielet. Po konwersji ukrywa referencyjne siatki. Alternatywnie po pobraniu źródeł:
+W Blenderze 5.2 lub 5.3 w nowej scenie w trybie obiektowym wybierz **File → Export → Convert RX3 to FC 26 (v0.6.0)**. Podaj head RX3, hair RX3 (z haircapem), hairlod RX3, referencyjny FBX głowy FC 26 oraz pusty katalog. Dodatek wybiera największą siatkę head_mat: i zachowuje jej szkielet. Po konwersji ukrywa referencyjne siatki. Alternatywnie po pobraniu źródeł:
 
 ```
 blender --background --factory-startup --python-exit-code 1 --python convert_fc26.py -- head.rx3 hair.rx3 reference.fbx output
@@ -44,17 +44,29 @@ ID pochodzi z nazwy head_ID_0.rx3. Wszystkie siatki RX3 otrzymują Shade Smooth 
 
 Pojedynczą siatkę w hair RX3 traktujemy jako haircap. Przy dwóch siatkach pierwsza to włosy, druga to haircap. Niższe LOD-y głowy i oczu powstają przez Decimate z docelowymi liczbami 1410 i 636 trójkątów dla głowy oraz 32 dla oczu. Wynik może różnić się o kilka trójkątów. Włosy LOD pochodzą bezpośrednio z hairlod RX3.
 
+### Pozycja i skala przed konwersją
+
+| Gra | Przesunięcie Y | Skala głowy, oczu, włosów, Hair LOD i haircapu |
+| --- | --- | --- |
+| FIFA 14 | −0,02787 m | 1,055041116 |
+| FIFA 15 | 0 | 1,055041116 |
+| FIFA 16 | 0 | 1 |
+
+Tryb Auto rozpoznaje FIFA 16 po drugiej mapie UV oczu. Przy jednej mapie odróżnia FIFA 14 (i0 w 4u8) od FIFA 15 (4u16). Dla zmodyfikowanych RX3 wybierz rocznik ręcznie. Podgląd pozostawia surową geometrię.
+
+Po przesunięciu całego zestawu skalujemy go wokół XYZ (0, −0,05095, 1,7158) m. Punkt i skala wynikają z porównania górnej części głowy oraz wysokości czubka Fabiańskiego w FIFA 15 i 16. Maska przypisana do UV chroni 214 punktów szyi, a w obszarze przejściowym stopniuje skalę na 271 punktach. Nie zmieniamy oryginalnej topologii LOD 0. Konwersja zatrzyma się, jeśli w starszej głowie zabraknie punktów UV wymaganych przez maskę. Kalibrację sprawdzono na jednym zawodniku. Tabelę można odtworzyć poleceniem `python calibrate_neck.py 15/head_164835_0.rx3 16/head_164835_0.rx3`.
+
 ### Oczy i tekstura common
 
-Oba LOD-y oczu mają wyłącznie grupę Head z wagą 1. Source game w trybie Auto wybiera mnożnik 2 dla jednej mapy (FIFA 14/15) albo 0,4 dla dwóch (FIFA 16). Dla innych układów wybierz rocznik ręcznie. Skalujemy UVChannel0 wokół (0,5, 0,5). Istniejący drugi kanał zachowujemy, brakujący kopiujemy z przeskalowanego pierwszego. Dopasowanie tekstury common wymaga sprawdzenia w grze.
+Oba LOD-y oczu mają wyłącznie grupę Head z wagą 1. Skala UV oczu wynosi 1,66667 dla FIFA 14 i 15 oraz 0,75 dla FIFA 16. Dla innych układów wybierz rocznik ręcznie. Skalujemy UVChannel0 wokół (0,5, 0,5). Istniejący drugi kanał zachowujemy, brakujący kopiujemy z przeskalowanego pierwszego. Dopasowanie tekstury common wymaga sprawdzenia w grze.
 
 ### Wspólne przesunięcie XYZ
 
-Pole **Model XYZ offset** przesuwa głowę, oczy, włosy i haircap wraz ze wszystkimi LOD-ami o ten sam wektor w osiach Blendera. Domyślnie (0, 0, 0) zachowuje położenie z RX3. Przesunięcie jest nakładane na geometrię po transferze wag i utworzeniu LOD-ów. Szkielet FC 26 pozostaje na miejscu. W CLI dopisz np. `--offset 0 -0.01 0.002`.
+Pole **Model XYZ offset** przesuwa głowę, oczy, włosy i haircap wraz ze wszystkimi LOD-ami o ten sam wektor w osiach Blendera. Domyślnie (0, 0, 0) zachowuje wynik automatycznej korekty. Przesunięcie jest nakładane na geometrię po transferze wag i utworzeniu LOD-ów. Szkielet FC 26 pozostaje na miejscu. W CLI dopisz np. `--offset 0 -0.01 0.002`.
 
 ### Głowa i włosy
 
- Konwerter nie dopasowuje szyi. Zakłada tę samą liczbę wierzchołków głowy i zgodne pary nakładających się UV. Dla każdej pary porównuje zbiory UV sąsiadów, rozsuwa punkty w projekcji o ±0,00001 i wymaga jednoznacznego przypisania najbliższych wierzchołków bez powtórzeń. Tymczasowe kopie z Shape Keys są usuwane. Pierwotne UV głowy pozostają bez zmian. Druga warstwa to kopia pierwszej, jeśli RX3 zawiera tylko jedną. Włosy i haircap zachowują oba kanały. Dodatek tworzy dla nich VColor1 (Face Corner, Byte Color) z domyślnymi wartościami Blendera.
+Konwerter zakłada tę samą liczbę wierzchołków głowy i zgodne pary nakładających się UV. Dla każdej pary porównuje zbiory UV sąsiadów, rozsuwa punkty w projekcji o ±0,00001 i wymaga jednoznacznego przypisania najbliższych wierzchołków bez powtórzeń. Tymczasowe kopie z Shape Keys są usuwane. Pierwotne UV głowy pozostają bez zmian. Druga warstwa to kopia pierwszej, jeśli RX3 zawiera tylko jedną. Włosy i haircap zachowują oba kanały. Dodatek tworzy dla nich VColor1 (Face Corner, Byte Color) z domyślnymi wartościami Blendera.
 
 ## Transfer wag włosów i haircapu
 

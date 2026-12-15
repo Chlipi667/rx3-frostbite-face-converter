@@ -12,6 +12,7 @@ class Part:
     positions: list
     faces: list
     channels: dict
+    bone_index_format: str = ""
 
 
 def _channels(description, vertices):
@@ -21,8 +22,11 @@ def _channels(description, vertices):
         raise ValueError("Invalid RX3 vertex buffer or description size")
     layout = bytes(description[16:16+length]).split(b"\0")[0].decode("ascii")
     channels = {}
+    bone_format = ""
     for entry in layout.split():
         fields = entry.split(":")
+        if fields[0] == "i0":
+            bone_format = fields[-1]
         # Offsets are absolute within the vertex, so unrelated fields can be skipped.
         if fields[0] != "p0" and not fields[0].startswith("t"):
             continue
@@ -41,7 +45,7 @@ def _channels(description, vertices):
         channels[key] = values
     if "p0" not in channels:
         raise ValueError("Missing RX3 positions")
-    return channels
+    return channels, bone_format
 
 
 def _faces(section, count, strip):
@@ -81,7 +85,7 @@ def parse(data, strip=False):
         raise ValueError("Missing or mismatched RX3 mesh sections")
     parts = []
     for desc, verts, indices in zip(sections[DESCRIPTION], sections[VERTICES], sections[INDICES]):
-        channels = _channels(desc, verts)
+        channels, bone_format = _channels(desc, verts)
         positions = [(x/100, -z/100, y/100) for x, y, z, *_ in channels.pop("p0")]
-        parts.append(Part(positions, _faces(indices, len(positions), strip), channels))
+        parts.append(Part(positions, _faces(indices, len(positions), strip), channels, bone_format))
     return parts

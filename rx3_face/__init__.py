@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RX3 Frostbite Face Converter",
     "author": "RX3 Frostbite Face Converter",
-    "version": (0, 5, 2),
+    "version": (0, 6, 0),
     "blender": (5, 2, 0),
     "location": "File > Import, File > Export",
     "category": "Import-Export",
@@ -13,7 +13,7 @@ def register():
     # Reload dependencies first so the registered operators use the installed code.
     import importlib
     import sys
-    for name in ("reader", "importer", "convert"):
+    for name in ("reader", "neck", "importer", "convert"):
         module = sys.modules.get(f"{__package__}.{name}")
         if module is not None:
             importlib.reload(module)

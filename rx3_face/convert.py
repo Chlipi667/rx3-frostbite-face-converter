@@ -103,7 +103,37 @@ def bind(head, ref):
             bpy.data.meshes.remove(mesh)
 
 
-def convert(head_path, hair_path, reference, output):
+HAIR_MODES = (
+    ("NEAREST", "Nearest Vertex", "Copy weights from the closest head vertex"),
+    ("EDGEINTERP_NEAREST", "Nearest Edge Interpolated", "Blend along the closest edge"),
+    ("POLYINTERP_NEAREST", "Nearest Face Interpolated", "Blend on the closest face"),
+)
+
+
+def transfer_hair(head, obj, mode):
+    if mode == "NEAREST":
+        transfer(head, obj, nearest([v.co for v in head.data.vertices],
+                                    [v.co for v in obj.data.vertices]))
+        return
+    for group in head.vertex_groups:
+        obj.vertex_groups.new(name=group.name)
+    modifier = obj.modifiers.new("Hair weights", "DATA_TRANSFER")
+    modifier.object = head
+    modifier.use_vert_data = True
+    modifier.data_types_verts = {"VGROUP_WEIGHTS"}
+    modifier.vert_mapping = mode
+    modifier.layers_vgroup_select_src = "ALL"
+    modifier.layers_vgroup_select_dst = "NAME"
+    with bpy.context.temp_override(object=obj, active_object=obj):
+        if bpy.ops.object.modifier_apply(modifier=modifier.name) != {"FINISHED"}:
+            raise RuntimeError("Hair weight transfer failed")
+    if any(not v.groups for v in obj.data.vertices):
+        raise ValueError("Missing hair weights after interpolation")
+
+
+def convert(head_path, hair_path, reference, output, hair_mode="NEAREST"):
+    if hair_mode not in {item[0] for item in HAIR_MODES}:
+        raise ValueError(f"Unknown hair transfer mode: {hair_mode}")
     output = Path(output)
     output.mkdir(exist_ok=True, parents=True)
     names = ("head", "hair", "haircap")
@@ -132,10 +162,9 @@ def convert(head_path, hair_path, reference, output):
             bind(obj, ref)
             head = obj
         else:
-            transfer(head, obj, nearest([v.co for v in head.data.vertices],
-                                        [v.co for v in mesh.vertices]))
-            color = mesh.color_attributes.new(name="VColor1", type="BYTE_COLOR", domain="CORNER")
-            color.data.foreach_set("color", [1.0] * (4*len(mesh.loops)))
+            transfer_hair(head, obj, hair_mode)
+            mesh = obj.data
+            mesh.color_attributes.new(name="VColor1", type="BYTE_COLOR", domain="CORNER")
         obj.modifiers.new("Armature", "ARMATURE").object = rig
         mesh.uv_layers[0].name = "UVChannel0"
         if len(mesh.uv_layers) == 1:
@@ -164,6 +193,7 @@ class RX3_OT_convert(bpy.types.Operator):
     head: bpy.props.StringProperty(name="Head RX3", subtype="FILE_PATH")
     hair: bpy.props.StringProperty(name="Hair RX3", subtype="FILE_PATH")
     reference: bpy.props.StringProperty(name="FC 26 Head FBX", subtype="FILE_PATH")
+    hair_mode: bpy.props.EnumProperty(name="Hair & Haircap Weights", items=HAIR_MODES, default="NEAREST")
     output: bpy.props.StringProperty(name="Output directory", subtype="DIR_PATH")
 
     def invoke(self, context, event):
@@ -176,7 +206,8 @@ class RX3_OT_convert(bpy.types.Operator):
         before = set(bpy.data.objects)
         try:
             result = convert(*(bpy.path.abspath(p) for p in
-                               (self.head, self.hair, self.reference, self.output)))
+                               (self.head, self.hair, self.reference, self.output)),
+                             hair_mode=self.hair_mode)
         except Exception as error:
             for obj in set(bpy.data.objects)-before:
                 bpy.data.objects.remove(obj, do_unlink=True)

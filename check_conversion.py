@@ -5,7 +5,8 @@ import bpy
 import rx3_face
 from rx3_face.reader import parse
 
-root, output = map(Path, sys.argv[1:])
+root, output = map(Path, sys.argv[1:3])
+mode = sys.argv[3] if len(sys.argv) > 3 else "NEAREST"
 rx3_face.register()
 for year in ("14", "15", "16"):
     head = next((root/year).rglob("head_*.rx3"))
@@ -13,7 +14,7 @@ for year in ("14", "15", "16"):
     ref = next((root/"26").glob("head*.fbx"))
     folder = output/year
     status = bpy.ops.rx3.convert_fc26(head=str(head), hair=str(hair),
-                                    reference=str(ref), output=str(folder))
+                                    reference=str(ref), output=str(folder), hair_mode=mode)
     assert status == {"FINISHED"}
     parts = [parse(head.read_bytes())[0], *parse(hair.read_bytes())]
     for name, part in zip(("head", "hair", "haircap"), parts):

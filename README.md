@@ -1,8 +1,14 @@
-# RX3 Face Importer 0.3
+# RX3 Frostbite Face Converter v0.4
+
+Konwersja głowy, włosów i haircapu z FIFA 14–16 do trzech plików FBX ze szkieletem FC 26.
+
+**[Pobierz dodatek do Blendera 5.2 / 5.3](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/main/RX3_Face_Importer.zip)**
+
+## Instalacja i import
 
 Prototyp do Blendera 5.2 i 5.3. Wybierz **Edit → Preferences → Add-ons → menu w prawym górnym rogu → Install from Disk**, wskaż RX3_Face_Importer.zip i włącz dodatek. W trybie Object Mode użyj **File → Import → FIFA Face / Hair (.rx3)**. Zaznacz jeden lub kilka modeli z tego samego katalogu. Pomiń pliki tekstur. Domyślnie indeksy są listą trójkątów. Włącz Triangle strip wyłącznie dla modeli zapisanych w tym układzie.
 
-Każda część trafia do osobnego obiektu z numerem od zera. Importer zachowuje kolejność części bez zgadywania, która jest haircapem. Pozycje przelicza na (x, -z, y)/100, UV na (u, 1-v). Import legacy zachowuje tylko geometrię i warstwy UV. Wagi, kolory oraz szkielet będą pochodzić z docelowego modelu FC 26.
+Każda część trafia do osobnego obiektu z numerem od zera. Importer zachowuje kolejność części bez zgadywania, która jest haircapem. Pozycje przelicza na (x, -z, y)/100, UV na (u, 1-v). Import legacy zachowuje tylko geometrię i warstwy UV. Konwersja wykorzystuje wagi i szkielet z referencyjnej głowy FC 26.
 
 Zakres eksperymentalny obejmuje nieskompresowane pliki RX3l z jednym strumieniem na część i odpowiadającymi sobie sekcjami opisu, wierzchołków i indeksów. Brak obsługi chunkzip i RX3b. Format opracowano na podstawie analizy fifa3D_main.py i fifa3D_functions.py z FIFA 3D Importer/Exporter 0.70.0a (Death GOD 7, arti-10). Implementacja niezależna od FIFA Tools i .NET.
 
@@ -18,6 +24,28 @@ W Blenderze 5.2 lub 5.3 w nowej scenie w trybie obiektowym wybierz **File → Ex
 blender --background --factory-startup --python-exit-code 1 --python convert_fc26.py -- head.rx3 hair.rx3 reference.fbx output
 ```
 
-Powstają head.fbx, hair.fbx i haircap.fbx bez oczu i niższych LOD. Konwerter nie dopasowuje szyi. Zakłada tę samą liczbę wierzchołków głowy i zgodne pary nakładających się UV. Dla każdej pary porównuje zbiory UV sąsiadów, rozsuwa punkty w projekcji o ±0,00001 i wymaga jednoznacznego przypisania najbliższych wierzchołków bez powtórzeń. Tymczasowe kopie z Shape Keys są usuwane. Pierwotne UV pozostają bez zmian. Druga warstwa to kopia pierwszej, jeśli RX3 zawiera tylko jedną. Włosy i haircap zachowują oba kanały i dostają wagi najbliższego wierzchołka głowy w 3D oraz biały VColor1.
+Powstają head.fbx, hair.fbx i haircap.fbx bez oczu i niższych LOD. Konwerter nie dopasowuje szyi. Zakłada tę samą liczbę wierzchołków głowy i zgodne pary nakładających się UV. Dla każdej pary porównuje zbiory UV sąsiadów, rozsuwa punkty w projekcji o ±0,00001 i wymaga jednoznacznego przypisania najbliższych wierzchołków bez powtórzeń. Tymczasowe kopie z Shape Keys są usuwane. Pierwotne UV pozostają bez zmian. Druga warstwa to kopia pierwszej, jeśli RX3 zawiera tylko jedną. Włosy i haircap zachowują oba kanały. Dodatek tworzy dla nich VColor1 (Face Corner, Byte Color) z domyślnymi wartościami Blendera.
+
+## Transfer wag włosów i haircapu
+
+W oknie eksportu wybierz **Hair & Haircap Weights**. Z linii poleceń można dopisać identyfikator trybu po katalogu wyjściowym, również w check_conversion.py.
+
+| Opcja | Argument | Działanie |
+| --- | --- | --- |
+| Nearest Vertex | `NEAREST` | Kopiuje wagi najbliższego wierzchołka głowy (domyślnie) |
+| Nearest Edge Interpolated | `EDGEINTERP_NEAREST` | Interpoluje wagi na najbliższej krawędzi |
+| Nearest Face Interpolated | `POLYINTERP_NEAREST` | Interpoluje wagi na powierzchni najbliższej ściany |
+
+Transfer wag głowy pozostaje 1:1 w przestrzeni UV. Sprawdzono ponowny import FBX w Blenderze na modelach Fabiańskiego. Zachowanie szyi, drugiej mapy UV włosów i animacji w grze wymaga weryfikacji. FC 27 pozostaje poza zakresem tej wersji.
+
+## Testy i wersje
+
+Do lokalnych testów użyj Pythona 3.13 w osobnym środowisku z `python -m pip install bpy==5.2.5` lub `bpy==5.3.1`. Sprawdź interpolację przez `python test_hair.py`. Sam dodatek nie wymaga instalacji tych pakietów.
 
 Test w osobnym procesie Pythona z bpy: `python check_conversion.py /ścieżka/FABIAŃSKI /nowy/katalog`. Weryfikuje pliki po ponownym imporcie FBX. Nie obejmuje importu do gry.
+
+### Archiwalne paczki
+
+- [v0.1](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.1/RX3_Face_Importer.zip) — Importer z wagami i kolorami (rekonstrukcja)
+- [v0.2](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.2/RX3_Face_Importer.zip) — Legacy, geometria i UV (rekonstrukcja)
+- [v0.3](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.3/RX3_Face_Importer.zip) — Konwersja do FC 26

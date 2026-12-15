@@ -8,6 +8,6 @@ from rx3_face.convert import convert
 
 if __name__ == "__main__":
     args = sys.argv[sys.argv.index("--")+1:]
-    if len(args) != 4 or not bpy.app.background:
-        raise SystemExit("Expected background mode and -- head.rx3 hair.rx3 head.fbx output_dir")
+    if len(args) not in (4, 5) or not bpy.app.background:
+        raise SystemExit("Expected background mode and -- head.rx3 hair.rx3 head.fbx output_dir [hair_mode]")
     convert(*args)

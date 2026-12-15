@@ -1,2 +1,9 @@
 __pycache__/
 *.pyc
+
+*.fbx
+*.rx3
+*.blend*
+*.rar
+*.zip
+!RX3_Face_Importer.zip

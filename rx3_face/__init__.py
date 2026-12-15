@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RX3 Face Importer",
     "author": "RX3 Frostbite Face Converter",
-    "version": (0, 4, 0),
+    "version": (0, 5, 0),
     "blender": (5, 2, 0),
     "location": "File > Import, File > Export",
     "category": "Import-Export",

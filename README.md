@@ -1,6 +1,6 @@
-# RX3 Frostbite Face Converter v0.4
+# RX3 Frostbite Face Converter v0.5
 
-Konwersja głowy, włosów i haircapu z FIFA 14–16 do trzech plików FBX ze szkieletem FC 26.
+Konwersja głowy, oczu, włosów i haircapu z FIFA 14–16 do trzech plików FBX ze szkieletem FC 26.
 
 **[Pobierz dodatek do Blendera 5.2 / 5.3](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/main/RX3_Face_Importer.zip)**
 
@@ -18,13 +18,35 @@ Budowa paczki z katalogu repozytorium przez `zip RX3_Face_Importer.zip rx3_face/
 
 ## Konwersja do FC 26
 
-W Blenderze 5.2 lub 5.3 w nowej scenie w trybie obiektowym wybierz **File → Export → Convert RX3 to FC 26**. Podaj head RX3, hair RX3 (z haircapem), referencyjny FBX głowy FC 26 oraz pusty katalog. Dodatek wybiera największą siatkę head_mat: i zachowuje jej szkielet. Po konwersji ukrywa referencyjne siatki. Alternatywnie po pobraniu źródeł:
+W Blenderze 5.2 lub 5.3 w nowej scenie w trybie obiektowym wybierz **File → Export → Convert RX3 to FC 26**. Podaj head RX3, hair RX3 (z haircapem), hairlod RX3, referencyjny FBX głowy FC 26 oraz pusty katalog. Dodatek wybiera największą siatkę head_mat: i zachowuje jej szkielet. Po konwersji ukrywa referencyjne siatki. Alternatywnie po pobraniu źródeł:
 
 ```
 blender --background --factory-startup --python-exit-code 1 --python convert_fc26.py -- head.rx3 hair.rx3 reference.fbx output
 ```
 
-Powstają head.fbx, hair.fbx i haircap.fbx bez oczu i niższych LOD. Konwerter nie dopasowuje szyi. Zakłada tę samą liczbę wierzchołków głowy i zgodne pary nakładających się UV. Dla każdej pary porównuje zbiory UV sąsiadów, rozsuwa punkty w projekcji o ±0,00001 i wymaga jednoznacznego przypisania najbliższych wierzchołków bez powtórzeń. Tymczasowe kopie z Shape Keys są usuwane. Pierwotne UV pozostają bez zmian. Druga warstwa to kopia pierwszej, jeśli RX3 zawiera tylko jedną. Włosy i haircap zachowują oba kanały. Dodatek tworzy dla nich VColor1 (Face Corner, Byte Color) z domyślnymi wartościami Blendera.
+Pole Hair LOD RX3 można zostawić puste, jeśli plik hairlod_ID_0_0.rx3 leży obok hair_ID_0_0.rx3 lub w sąsiednim katalogu hairlod. CLI przyjmuje po katalogu wyjściowym opcjonalne argumenty w kolejności tryb wag, ścieżka hairlod, rocznik (np. `NEAREST hairlod.rx3 16`).
+
+### Struktura eksportu
+
+ID pochodzi z nazwy head_ID_0.rx3. Wszystkie siatki RX3 otrzymują Shade Smooth podczas importu.
+
+| Plik | Nazwa obiektu | LOD |
+| --- | --- | --- |
+| head.fbx | head_mat:head_ID_0_0_mesh_lod | .000, .001, .002 |
+| head.fbx | eyes_mat:head_ID_0_0_mesh_lod | .000, .001 |
+| hair.fbx | hair_mat:hair_ID_0_0_mesh_lod | .000, jeśli obecny |
+| hair.fbx | hairlod_mat:hair_ID_0_0_mesh_lod | .001 lub .000 bez hair_mat |
+| haircap.fbx | haircap_mat:haircap_ID_0_0_mesh_lod | .000 |
+
+Pojedynczą siatkę w hair RX3 traktujemy jako haircap. Przy dwóch siatkach pierwsza to włosy, druga to haircap. Niższe LOD-y głowy i oczu powstają przez Decimate z docelowymi liczbami 1410 i 636 trójkątów dla głowy oraz 32 dla oczu. Wynik może różnić się o kilka trójkątów. Włosy LOD pochodzą bezpośrednio z hairlod RX3.
+
+### Oczy i tekstura common
+
+Oba LOD-y oczu mają wyłącznie grupę Head z wagą 1. Source game w trybie Auto wybiera mnożnik 2 dla jednej mapy (FIFA 14/15) albo 0,4 dla dwóch (FIFA 16). Dla innych układów wybierz rocznik ręcznie. Skalujemy UVChannel0 wokół (0,5, 0,5), po czym dodajemy Eye UV offset. Istniejący drugi kanał zachowujemy, brakujący kopiujemy z przeskalowanego pierwszego. Eye XYZ offset przesuwa obie gałki w osiach Blendera. Domyślne przesunięcia wynoszą zero. Dopasowanie tekstury common wymaga sprawdzenia w grze.
+
+### Głowa i włosy
+
+ Konwerter nie dopasowuje szyi. Zakłada tę samą liczbę wierzchołków głowy i zgodne pary nakładających się UV. Dla każdej pary porównuje zbiory UV sąsiadów, rozsuwa punkty w projekcji o ±0,00001 i wymaga jednoznacznego przypisania najbliższych wierzchołków bez powtórzeń. Tymczasowe kopie z Shape Keys są usuwane. Pierwotne UV głowy pozostają bez zmian. Druga warstwa to kopia pierwszej, jeśli RX3 zawiera tylko jedną. Włosy i haircap zachowują oba kanały. Dodatek tworzy dla nich VColor1 (Face Corner, Byte Color) z domyślnymi wartościami Blendera.
 
 ## Transfer wag włosów i haircapu
 
@@ -49,3 +71,5 @@ Test w osobnym procesie Pythona z bpy: `python check_conversion.py /ścieżka/FA
 - [v0.1](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.1/RX3_Face_Importer.zip) — Importer z wagami i kolorami (rekonstrukcja)
 - [v0.2](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.2/RX3_Face_Importer.zip) — Legacy, geometria i UV (rekonstrukcja)
 - [v0.3](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.3/RX3_Face_Importer.zip) — Konwersja do FC 26
+
+- [v0.4](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.4/RX3_Face_Importer.zip) — wybór transferu wag włosów

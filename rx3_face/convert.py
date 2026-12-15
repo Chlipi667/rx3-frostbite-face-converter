@@ -131,58 +131,155 @@ def transfer_hair(head, obj, mode):
         raise ValueError("Missing hair weights after interpolation")
 
 
-def convert(head_path, hair_path, reference, output, hair_mode="NEAREST"):
+def hairlod_file(hair, explicit):
+    if explicit:
+        return Path(explicit)
+    name = "hairlod" + hair.name[4:]
+    for folder in (hair.parent, hair.parent.parent / "hairlod"):
+        if (folder / name).is_file():
+            return folder / name
+    raise FileNotFoundError("Select the Hair LOD RX3 file")
+
+
+def prepare_eyes(part, year, offset, uv_offset):
+    if year == "AUTO":
+        year = "16" if "t1" in part.channels else "14"
+    factor = {"14": 2, "15": 2, "16": 0.4}[year]
+    # RX3 stores V upside down. Apply the user offset in Blender coordinates.
+    part.channels["t0"] = [
+        (.5 + (u-.5)*factor + uv_offset[0], .5 + (v-.5)*factor - uv_offset[1])
+        for u, v in part.channels["t0"]]
+    part.positions = [tuple(x+d for x, d in zip(p, offset)) for p in part.positions]
+
+
+def reduce_mesh(obj, triangles):
+    mesh = obj.data
+    if len(mesh.polygons) <= triangles:
+        return
+    dec = obj.modifiers.new("LOD", "DECIMATE")
+    dec.ratio = triangles / len(mesh.polygons)
+    dec.use_collapse_triangulate = True
+    with bpy.context.temp_override(object=obj, active_object=obj):
+        if bpy.ops.object.modifier_apply(modifier=dec.name) != {"FINISHED"}:
+            raise RuntimeError("LOD reduction failed")
+    for vertex in obj.data.vertices:
+        total = sum(g.weight for g in vertex.groups)
+        if not total:
+            raise ValueError("Missing weights after LOD reduction")
+        for group in vertex.groups:
+            group.weight /= total
+
+
+def export_group(path, rig, objects):
+    bpy.ops.object.select_all(action="DESELECT")
+    rig.select_set(True)
+    for obj in objects:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = objects[0]
+    status = bpy.ops.export_scene.fbx(filepath=str(path), use_selection=True,
+                add_leaf_bones=False, bake_anim=False, use_mesh_modifiers=False,
+                mesh_smooth_type="FACE")
+    if status != {"FINISHED"}:
+        raise RuntimeError(f"Export failed: {path.name}")
+
+
+def convert(head_path, hair_path, reference, output, hair_mode="NEAREST",
+            hairlod_path=None, year="AUTO", eye_offset=(0, 0, 0), uv_offset=(0, 0)):
     if hair_mode not in {item[0] for item in HAIR_MODES}:
         raise ValueError(f"Unknown hair transfer mode: {hair_mode}")
     output = Path(output)
     output.mkdir(exist_ok=True, parents=True)
-    names = ("head", "hair", "haircap")
-    if any((output / (name+".fbx")).exists() for name in names):
+    groups = {"head": [], "hair": [], "haircap": []}
+    if any((output / (name+".fbx")).exists() for name in groups):
         raise FileExistsError("Choose a new output directory")
+    head_path, hair_path = Path(head_path), Path(hair_path)
+    tokens = head_path.stem.split("_")
+    if len(tokens) < 2 or not tokens[1].isdigit():
+        raise ValueError("Expected head_ID_0.rx3")
+    player = tokens[1]
+    head_part, eyes = parse(head_path.read_bytes())
+    prepare_eyes(eyes, year, eye_offset, uv_offset)
+    hair = parse(hair_path.read_bytes())
+    if len(hair) not in (1, 2):
+        raise ValueError("Expected haircap with optional hair in hair RX3")
+    lod, = parse(hairlod_file(hair_path, hairlod_path).read_bytes())
     before = set(bpy.data.objects)
     bpy.ops.wm.fbx_import(filepath=str(reference))
-    candidates = [o for o in set(bpy.data.objects)-before if o.type == "MESH"
-            and o.name.startswith("head_mat:") ]
+    imported = set(bpy.data.objects)-before
+    candidates = [o for o in imported if o.type == "MESH" and o.name.startswith("head_mat:")]
     if not candidates:
         raise ValueError("Missing head_mat: mesh in reference")
     ref = max(candidates, key=lambda o: len(o.data.vertices))
     rig = ref.find_armature()
-    if not rig or not ref.vertex_groups:
-        raise ValueError("Missing FC 26 armature or weights")
-    parts = [parse(Path(head_path).read_bytes())[0], *parse(Path(hair_path).read_bytes())]
-    if len(parts) != 3:
-        raise ValueError("Expected hair and haircap in hair RX3")
-    result = []
-    for name, part in zip(names, parts):
-        mesh = bpy.data.meshes.new(name)
-        obj = bpy.data.objects.new(name, mesh)
+    if not rig or not ref.vertex_groups or "Head" not in rig.data.bones:
+        raise ValueError("Missing FC 26 armature, Head bone or weights")
+    for obj in imported:
+        if obj.type == "MESH":
+            obj.name = "Reference_" + obj.name
+            obj.data.name = "Reference_" + obj.data.name
+
+    def add(kind, level, part=None, base=None, triangles=None):
+        file = {"eyes": "head", "hairlod": "hair"}.get(kind, kind)
+        name = f"{kind}_mat:{file}_{player}_0_0_mesh_lod.{level:03d}"
+        if base is None:
+            mesh = bpy.data.meshes.new(name)
+            obj = bpy.data.objects.new(name, mesh)
+        else:
+            obj = base.copy()
+            obj.data = base.data.copy()
+            obj.modifiers.clear()
         bpy.context.collection.objects.link(obj)
-        populate(obj, part)
-        if name == "head":
-            bind(obj, ref)
-            head = obj
+        if base is not None:
+            reduce_mesh(obj, triangles)
         else:
-            transfer_hair(head, obj, hair_mode)
-            mesh = obj.data
-            mesh.color_attributes.new(name="VColor1", type="BYTE_COLOR", domain="CORNER")
+            populate(obj, part)
+            if kind == "head":
+                bind(obj, ref)
+            elif kind == "eyes":
+                obj.vertex_groups.new(name="Head").add(list(range(len(mesh.vertices))), 1, "REPLACE")
+            else:
+                transfer_hair(head, obj, hair_mode)
+                obj.data.color_attributes.new(name="VColor1", type="BYTE_COLOR", domain="CORNER")
+            layers = obj.data.uv_layers
+            layers[0].name = "UVChannel0"
+            if len(layers) == 1:
+                layers.new(name="UVChannel1", do_init=True)
+            else:
+                layers[1].name = "UVChannel1"
         obj.modifiers.new("Armature", "ARMATURE").object = rig
-        mesh.uv_layers[0].name = "UVChannel0"
-        if len(mesh.uv_layers) == 1:
-            mesh.uv_layers.new(name="UVChannel1", do_init=True)
-        else:
-            mesh.uv_layers[1].name = "UVChannel1"
-        result.append(obj)
-    for obj, name in zip(result, names):
-        bpy.ops.object.select_all(action="DESELECT")
-        rig.select_set(True)
-        obj.select_set(True)
-        bpy.context.view_layer.objects.active = obj
-        status = bpy.ops.export_scene.fbx(filepath=str(output / (name+".fbx")),
-                    use_selection=True, add_leaf_bones=False, bake_anim=False,
-                    use_mesh_modifiers=False, mesh_smooth_type="OFF")
-        if status != {"FINISHED"}:
-            raise RuntimeError(f"Export failed: {name}")
-    return result
+        groups[file].append(obj)
+        names[obj] = name
+        return obj
+
+    names = {}
+    head = add("head", 0, head_part)
+    add("head", 1, base=head, triangles=1410)
+    add("head", 2, base=head, triangles=636)
+    eye = add("eyes", 0, eyes)
+    add("eyes", 1, base=eye, triangles=32)
+    if len(hair) == 2:
+        add("hair", 0, hair[0])
+    add("hairlod", len(hair)-1, lod)
+    add("haircap", 0, hair[-1])
+
+    # Temporarily free exact FBX names when the same player is already in the scene.
+    occupied = []
+    try:
+        for obj, name in names.items():
+            for block, blocks in ((obj, bpy.data.objects), (obj.data, bpy.data.meshes)):
+                existing = blocks.get(name)
+                if existing and existing != block:
+                    occupied.append((existing, name))
+                    existing.name = "RX3_previous"
+                block.name = name
+                if block.name != name:
+                    raise ValueError(f"Cannot assign FBX name {name}")
+        for file, objects in groups.items():
+            export_group(output / (file+".fbx"), rig, objects)
+    finally:
+        for block, name in occupied:
+            block.rename(name, mode="ALWAYS")
+    return list(names)
 
 
 class RX3_OT_convert(bpy.types.Operator):
@@ -192,6 +289,12 @@ class RX3_OT_convert(bpy.types.Operator):
 
     head: bpy.props.StringProperty(name="Head RX3", subtype="FILE_PATH")
     hair: bpy.props.StringProperty(name="Hair RX3", subtype="FILE_PATH")
+    hairlod: bpy.props.StringProperty(name="Hair LOD RX3 (auto if empty)", subtype="FILE_PATH")
+    year: bpy.props.EnumProperty(name="Source game", items=[
+        ("AUTO", "Auto (eye UV layers)", ""), ("14", "FIFA 14", ""),
+        ("15", "FIFA 15", ""), ("16", "FIFA 16", "")])
+    eye_offset: bpy.props.FloatVectorProperty(name="Eye XYZ offset", size=3, precision=5)
+    uv_offset: bpy.props.FloatVectorProperty(name="Eye UV offset", size=2, precision=5)
     reference: bpy.props.StringProperty(name="FC 26 Head FBX", subtype="FILE_PATH")
     hair_mode: bpy.props.EnumProperty(name="Hair & Haircap Weights", items=HAIR_MODES, default="NEAREST")
     output: bpy.props.StringProperty(name="Output directory", subtype="DIR_PATH")
@@ -207,7 +310,9 @@ class RX3_OT_convert(bpy.types.Operator):
         try:
             result = convert(*(bpy.path.abspath(p) for p in
                                (self.head, self.hair, self.reference, self.output)),
-                             hair_mode=self.hair_mode)
+                             hair_mode=self.hair_mode, year=self.year,
+                             hairlod_path=bpy.path.abspath(self.hairlod) if self.hairlod else None,
+                             eye_offset=self.eye_offset, uv_offset=self.uv_offset)
         except Exception as error:
             for obj in set(bpy.data.objects)-before:
                 bpy.data.objects.remove(obj, do_unlink=True)

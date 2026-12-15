@@ -9,6 +9,7 @@ from .reader import parse
 def populate(obj, part):
     mesh = obj.data
     mesh.from_pydata(part.positions, [], part.faces)
+    mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
     if mesh.validate():
         raise ValueError(f"Invalid topology in {obj.name}")
     for key, values in part.channels.items():

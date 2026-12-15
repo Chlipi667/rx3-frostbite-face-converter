@@ -1,4 +1,4 @@
-# RX3 Frostbite Face Converter v0.5
+# RX3 Frostbite Face Converter v0.5.1
 
 Konwersja głowy, oczu, włosów i haircapu z FIFA 14–16 do trzech plików FBX ze szkieletem FC 26.
 
@@ -42,7 +42,11 @@ Pojedynczą siatkę w hair RX3 traktujemy jako haircap. Przy dwóch siatkach pie
 
 ### Oczy i tekstura common
 
-Oba LOD-y oczu mają wyłącznie grupę Head z wagą 1. Source game w trybie Auto wybiera mnożnik 2 dla jednej mapy (FIFA 14/15) albo 0,4 dla dwóch (FIFA 16). Dla innych układów wybierz rocznik ręcznie. Skalujemy UVChannel0 wokół (0,5, 0,5), po czym dodajemy Eye UV offset. Istniejący drugi kanał zachowujemy, brakujący kopiujemy z przeskalowanego pierwszego. Eye XYZ offset przesuwa obie gałki w osiach Blendera. Domyślne przesunięcia wynoszą zero. Dopasowanie tekstury common wymaga sprawdzenia w grze.
+Oba LOD-y oczu mają wyłącznie grupę Head z wagą 1. Source game w trybie Auto wybiera mnożnik 2 dla jednej mapy (FIFA 14/15) albo 0,4 dla dwóch (FIFA 16). Dla innych układów wybierz rocznik ręcznie. Skalujemy UVChannel0 wokół (0,5, 0,5). Istniejący drugi kanał zachowujemy, brakujący kopiujemy z przeskalowanego pierwszego. Dopasowanie tekstury common wymaga sprawdzenia w grze.
+
+### Wspólne przesunięcie XYZ
+
+Pole **Model XYZ offset** przesuwa głowę, oczy, włosy i haircap wraz ze wszystkimi LOD-ami o ten sam wektor w osiach Blendera. Domyślnie (0, 0, 0) zachowuje położenie z RX3. Przesunięcie jest nakładane na geometrię po transferze wag i utworzeniu LOD-ów. Szkielet FC 26 pozostaje na miejscu. W CLI dopisz np. `--offset 0 -0.01 0.002`.
 
 ### Głowa i włosy
 

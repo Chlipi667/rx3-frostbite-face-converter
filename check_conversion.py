@@ -59,7 +59,7 @@ def verify(obj, kind, part, year):
             assert abs(x-u) < 1e-6 and abs(y-(1-v)) < 1e-6, (kind, j, x, y, u, v)
 
 
-def check(year, bald=False):
+def check(year, bald=False, shift=None):
     head = next((root/year).rglob("head_*.rx3"))
     hair = next((root/year).rglob("hair_*.rx3"))
     lod = next((root/year).rglob("hairlod_*.rx3"))
@@ -72,15 +72,20 @@ def check(year, bald=False):
         path = output/"cap_only.rx3"
         path.write_bytes(cap_only(hair.read_bytes()))
         hair = path
+    options = {}
+    if shift:
+        folder = output / (year + "_shift")
+        options["model_offset"] = shift
     status = bpy.ops.rx3.convert_fc26(head=str(head), hair=str(hair),
             hairlod=str(lod) if bald else "", reference=str(ref),
-            output=str(folder), hair_mode=mode)
+            output=str(folder), hair_mode=mode, **options)
     assert status == {"FINISHED"}
     expected = {"head": [("head", 0, face), ("head", 1, 1410), ("head", 2, 636),
                          ("eyes", 0, eyes), ("eyes", 1, 32)],
                 "hair": [("hairlod", 0, low)] if bald else
                         [("hair", 0, strands), ("hairlod", 1, low)],
                 "haircap": [("haircap", 0, cap)]}
+    positions = {}
     for file, entries in expected.items():
         # Clear object names so Blender cannot silently append suffixes on import.
         for obj in list(bpy.data.objects):
@@ -89,12 +94,22 @@ def check(year, bald=False):
         assert len([o for o in bpy.data.objects if o.type == "MESH"]) == len(entries)
         for kind, level, part in entries:
             name = f"{kind}_mat:{file}_164835_0_0_mesh_lod.{level:03d}"
-            verify(bpy.data.objects[name], kind, part, year)
+            obj = bpy.data.objects[name]
+            positions[name] = [tuple(obj.matrix_world @ v.co) for v in obj.data.vertices]
+            if not shift:
+                verify(obj, kind, part, year)
     print("Verified", folder.name, bpy.app.version_string)
+    return positions
 
 
 rx3_face.register()
 for year in ("14", "15", "16"):
-    check(year)
+    baseline = check(year)
+    shift = (.012, -.023, .034)
+    moved = check(year, shift=shift)
+    assert baseline.keys() == moved.keys()
+    for name in baseline:
+        for a, b in zip(baseline[name], moved[name], strict=True):
+            assert max(abs(y-x-d) for x, y, d in zip(a, b, shift)) < 1e-6, name
 check("16", True)
 rx3_face.unregister()

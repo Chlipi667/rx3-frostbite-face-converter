@@ -2,6 +2,7 @@
 from collections import defaultdict
 from pathlib import Path
 import bpy
+from mathutils import Matrix
 from mathutils.kdtree import KDTree
 from .importer import populate
 from .reader import parse
@@ -141,15 +142,13 @@ def hairlod_file(hair, explicit):
     raise FileNotFoundError("Select the Hair LOD RX3 file")
 
 
-def prepare_eyes(part, year, offset, uv_offset):
+def prepare_eyes(part, year):
     if year == "AUTO":
         year = "16" if "t1" in part.channels else "14"
     factor = {"14": 2, "15": 2, "16": 0.4}[year]
-    # RX3 stores V upside down. Apply the user offset in Blender coordinates.
     part.channels["t0"] = [
-        (.5 + (u-.5)*factor + uv_offset[0], .5 + (v-.5)*factor - uv_offset[1])
+        (.5 + (u-.5)*factor, .5 + (v-.5)*factor)
         for u, v in part.channels["t0"]]
-    part.positions = [tuple(x+d for x, d in zip(p, offset)) for p in part.positions]
 
 
 def reduce_mesh(obj, triangles):
@@ -184,7 +183,7 @@ def export_group(path, rig, objects):
 
 
 def convert(head_path, hair_path, reference, output, hair_mode="NEAREST",
-            hairlod_path=None, year="AUTO", eye_offset=(0, 0, 0), uv_offset=(0, 0)):
+            hairlod_path=None, year="AUTO", model_offset=(0, 0, 0)):
     if hair_mode not in {item[0] for item in HAIR_MODES}:
         raise ValueError(f"Unknown hair transfer mode: {hair_mode}")
     output = Path(output)
@@ -198,7 +197,7 @@ def convert(head_path, hair_path, reference, output, hair_mode="NEAREST",
         raise ValueError("Expected head_ID_0.rx3")
     player = tokens[1]
     head_part, eyes = parse(head_path.read_bytes())
-    prepare_eyes(eyes, year, eye_offset, uv_offset)
+    prepare_eyes(eyes, year)
     hair = parse(hair_path.read_bytes())
     if len(hair) not in (1, 2):
         raise ValueError("Expected haircap with optional hair in hair RX3")
@@ -262,6 +261,13 @@ def convert(head_path, hair_path, reference, output, hair_mode="NEAREST",
     add("hairlod", len(hair)-1, lod)
     add("haircap", 0, hair[-1])
 
+    # Translate once after LOD generation and weight transfer to keep both invariant.
+    if any(model_offset):
+        translation = Matrix.Translation(model_offset)
+        for obj in names:
+            obj.data.transform(translation)
+            obj.data.update()
+
     # Temporarily free exact FBX names when the same player is already in the scene.
     occupied = []
     try:
@@ -293,8 +299,7 @@ class RX3_OT_convert(bpy.types.Operator):
     year: bpy.props.EnumProperty(name="Source game", items=[
         ("AUTO", "Auto (eye UV layers)", ""), ("14", "FIFA 14", ""),
         ("15", "FIFA 15", ""), ("16", "FIFA 16", "")])
-    eye_offset: bpy.props.FloatVectorProperty(name="Eye XYZ offset", size=3, precision=5)
-    uv_offset: bpy.props.FloatVectorProperty(name="Eye UV offset", size=2, precision=5)
+    model_offset: bpy.props.FloatVectorProperty(name="Model XYZ offset", size=3, precision=5)
     reference: bpy.props.StringProperty(name="FC 26 Head FBX", subtype="FILE_PATH")
     hair_mode: bpy.props.EnumProperty(name="Hair & Haircap Weights", items=HAIR_MODES, default="NEAREST")
     output: bpy.props.StringProperty(name="Output directory", subtype="DIR_PATH")
@@ -312,7 +317,7 @@ class RX3_OT_convert(bpy.types.Operator):
                                (self.head, self.hair, self.reference, self.output)),
                              hair_mode=self.hair_mode, year=self.year,
                              hairlod_path=bpy.path.abspath(self.hairlod) if self.hairlod else None,
-                             eye_offset=self.eye_offset, uv_offset=self.uv_offset)
+                             model_offset=self.model_offset)
         except Exception as error:
             for obj in set(bpy.data.objects)-before:
                 bpy.data.objects.remove(obj, do_unlink=True)

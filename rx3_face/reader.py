@@ -4,8 +4,7 @@ from math import isfinite
 from struct import Struct, unpack_from
 
 DESCRIPTION, VERTICES, INDICES = 3263271920, 5798561, 5798132
-FORMATS = {"3f32": "3f", "4f16": "4e", "2f32": "2f", "2f16": "2e",
-           "4u8": "4B", "4u8n": "4B", "4u16": "4H", "3s10n": "I"}
+FORMATS = {"3f32": "3f", "4f16": "4e", "2f32": "2f", "2f16": "2e"}
 
 
 @dataclass
@@ -24,6 +23,9 @@ def _channels(description, vertices):
     channels = {}
     for entry in layout.split():
         fields = entry.split(":")
+        # Offsets are absolute within the vertex, so unrelated fields can be skipped.
+        if fields[0] != "p0" and not fields[0].startswith("t"):
+            continue
         if len(fields) != 5 or fields[4] not in FORMATS:
             raise ValueError(f"Unsupported RX3 field: {entry}")
         key, offset, stream, _, fmt = fields
@@ -31,9 +33,7 @@ def _channels(description, vertices):
         codec = Struct("<" + FORMATS[fmt])
         if (key in channels or int(stream, 16) or offset < 0 or offset+codec.size > stride
                 or key == "p0" and fmt not in ("3f32", "4f16")
-                or key.startswith("t") and fmt not in ("2f16", "2f32")
-                or key.startswith(("i", "w")) and fmt not in ("4u8", "4u8n", "4u16")
-                or key.startswith("w") and fmt == "4u16"):
+                or key.startswith("t") and fmt not in ("2f16", "2f32")):
             raise ValueError(f"Invalid or unsupported RX3 layout: {entry}")
         values = [codec.unpack_from(vertices, 16+offset+i*stride) for i in range(count)]
         if not all(isfinite(x) for row in values for x in row):

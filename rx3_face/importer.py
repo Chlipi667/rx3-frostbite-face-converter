@@ -19,19 +19,6 @@ def populate(obj, part):
             for loop in mesh.loops:
                 u, v = values[loop.vertex_index]
                 layer.uv[loop.index].vector = (u, 1-v)
-        elif key.startswith(("n", "g", "b")) and len(values[0]) == 1:
-            attr = mesh.color_attributes.new(name="rx3_" + key, type="FLOAT_COLOR", domain="POINT")
-            for item, (packed,) in zip(attr.data, values):
-                item.color = (*(((packed >> shift) & 1023)/1023 for shift in (20, 10, 0)), 1)
-        elif key.startswith("i") and "w"+key[1:] in part.channels:
-            groups = {}
-            weights = part.channels["w"+key[1:]]
-            for index, (bones, amounts) in enumerate(zip(values, weights)):
-                for bone, amount in zip(bones, amounts):
-                    if amount:
-                        if bone not in groups:
-                            groups[bone] = obj.vertex_groups.new(name=f"bone_{bone}")
-                        groups[bone].add([index], amount/255, "ADD")
     mesh.update()
 
 

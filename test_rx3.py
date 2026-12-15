@@ -51,8 +51,8 @@ class TestRX3(unittest.TestCase):
                 obj = bpy.data.objects[name]
                 self.assertEqual(tuple(obj.data.vertices[2].co), (0,-2,1))
                 self.assertEqual(tuple(obj.data.uv_layers[0].uv[1].vector), (.25,.25))
-                self.assertEqual(obj.vertex_groups["bone_7"].weight(1), 1)
-                self.assertEqual(tuple(obj.data.color_attributes["rx3_n0"].data[0].color), (0,0,1,1))
+                self.assertEqual(len(obj.vertex_groups), 0)
+                self.assertEqual(len(obj.data.color_attributes), 0)
             before = len(bpy.data.objects), len(bpy.data.meshes)
             (Path(folder)/"hair.rx3").write_bytes(sample(True))
             with self.assertRaisesRegex(RuntimeError, "index outside"):

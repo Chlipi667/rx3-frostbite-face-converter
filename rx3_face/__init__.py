@@ -1,11 +1,14 @@
 bl_info = {
     "name": "RX3 Frostbite Face Converter",
     "author": "RX3 Frostbite Face Converter",
-    "version": (0, 7, 0),
+    "version": (0, 7, 1),
     "blender": (5, 2, 0),
     "location": "3D Viewport > Sidebar > RX3 Frostbite Face Converter",
     "category": "Import-Export",
 }
+
+
+VERSION = ".".join(map(str, bl_info["version"]))
 
 
 def register():

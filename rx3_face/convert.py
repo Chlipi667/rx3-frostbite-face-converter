@@ -5,6 +5,7 @@ import bpy
 from mathutils import Matrix
 from mathutils.kdtree import KDTree
 from .importer import populate, hairlod_file, fc_name
+from . import VERSION
 from .reader import parse
 from .files import export_paths
 from .neck import PIVOT, SCALE, INFLUENCE
@@ -309,7 +310,7 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
 
 class RX3_OT_convert(bpy.types.Operator):
     bl_idname = "rx3.convert_fc26"
-    bl_label = "Convert RX3 to FC 26 (v0.7.0)"
+    bl_label = f"Convert RX3 to FC 26 (v{VERSION})"
     bl_options = {"UNDO"}
 
     head: bpy.props.StringProperty(name="Head RX3", subtype="FILE_PATH")

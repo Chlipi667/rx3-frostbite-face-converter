@@ -1,4 +1,4 @@
-# RX3 Frostbite Face Converter
+# RX3 Frostbite Face Converter v0.7.1
 
 Convert FIFA 14, 15 and 16 PC player models into rigged FC 26 FBX files in Blender 5.2 or 5.3. Process one player or scan a folder for a batch.
 
@@ -10,7 +10,7 @@ Convert FIFA 14, 15 and 16 PC player models into rigged FC 26 FBX files in Blend
 2. In Blender, open **Edit → Preferences → Add-ons → Install from Disk**. Select the ZIP and enable **RX3 Frostbite Face Converter**.
 3. In the 3D Viewport, switch to Object Mode and press **N**. Open the **RX3 Frostbite Face Converter** tab.
 
-The add-on uses Blender's built-in Python and FBX tools. The public ZIP contains no player meshes. Set **Default FBX** once to a local FC 26 head FBX and save Blender preferences. If your installation includes a bundled reference, **Default** uses it automatically. Clear **Default** to choose a different reference for the current job.
+The add-on uses Blender’s built-in Python and FBX tools. **Default** is enabled for both batch and single-player conversions. It loads the bundled FC 26 base head (`basehead_0_mesh.fbx`) automatically. Clear **Default** to choose your own FC 26 head FBX.
 
 ## Batch conversion
 
@@ -25,7 +25,7 @@ sceneassets/
 
 Review detected editions and select players in the queue. Missing or ambiguous matches are skipped. Select a row to see its source path and any error. Keep different editions of the same player in separate folders. Each player needs a head with eyes, a hair file with at least a haircap, and a hair LOD.
 
-Select the reference, hair weights and output directory, then click **Convert selected**. Blender processes one player at a time and removes temporary scene objects after each export. A failed player does not stop the queue. Press **Esc** to stop between players. FBX files already written remain on disk.
+Choose hair weights and an output directory, then click **Convert selected**. Blender processes one player at a time and removes temporary scene objects after each export. A failed player does not stop the queue. Press **Esc** to stop between players. FBX files already written remain on disk.
 
 ### Single player and preview
 
@@ -68,14 +68,14 @@ Head weights transfer by one-to-one UV matching. Temporary projections separate 
 Run from the repository root with Blender 5.2 or 5.3.
 
 ```sh
-blender --background --factory-startup --python-exit-code 1 --python convert_fc26.py -- head_164835_0.rx3 hair_164835_0_0.rx3 reference.fbx output POLYINTERP_NEAREST hairlod_164835_0_0.rx3 16 --offset 0 0 0
+blender --background --factory-startup --python-exit-code 1 --python convert_fc26.py -- head_164835_0.rx3 hair_164835_0_0.rx3 rx3_face/basehead_0_mesh.fbx output POLYINTERP_NEAREST hairlod_164835_0_0.rx3 16 --offset 0 0 0
 ```
 
 The last three positional arguments are optional in order. The CLI requires an explicit reference.
 
 ## Development and validation
 
-Use Python 3.13 with `bpy==5.2.5` or `bpy==5.3.1` in a separate environment. Run integration tests in fresh processes. The fixture directory must contain the original 14, 15, 16 and 26 folders. Game files are excluded from Git.
+Use Python 3.13 with `bpy==5.2.5` or `bpy==5.3.1` in a separate environment. Run integration tests in fresh processes. The fixture directory must contain the original 14, 15, 16 and 26 folders. Player test fixtures are excluded from Git.
 
 ```sh
 python -m unittest test_files test_rx3 test_hair
@@ -83,7 +83,7 @@ python check_fabianski.py /path/to/fixtures
 python check_conversion.py /path/to/fixtures /path/to/new-output
 python check_batch.py /path/to/fixtures RX3_Face_Importer.zip
 python check_upgrade.py previous.zip RX3_Face_Importer.zip
-zip RX3_Face_Importer.zip rx3_face/*.py
+zip RX3_Face_Importer.zip rx3_face/*.py rx3_face/basehead_0_mesh.fbx
 ```
 
 The reader supports uncompressed PC RX3l geometry. It does not handle chunkzip or RX3b. The reference needs a rigged head_mat mesh with matching UV topology and a Head bone. Lower head and eye LODs use Decimate. Calibration used Łukasz Fabiański's FIFA 15 and 16 models. Run `python calibrate_neck.py old/head_164835_0.rx3 new/head_164835_0.rx3` to reproduce the mask. Results on other topologies, common eye textures and in-game animations require separate validation. FC 27 morph export is outside this version.

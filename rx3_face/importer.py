@@ -3,6 +3,7 @@ from pathlib import Path
 import bpy
 from bpy_extras.io_utils import ImportHelper
 
+from . import VERSION
 from .reader import parse
 
 
@@ -100,7 +101,7 @@ class IMPORT_SCENE_OT_rx3_face(bpy.types.Operator, ImportHelper):
 
 
 def menu(self, context):
-    self.layout.operator(IMPORT_SCENE_OT_rx3_face.bl_idname, text="RX3 Preview Only (v0.7.0)")
+    self.layout.operator(IMPORT_SCENE_OT_rx3_face.bl_idname, text=f"RX3 Preview Only (v{VERSION})")
 
 
 def register():

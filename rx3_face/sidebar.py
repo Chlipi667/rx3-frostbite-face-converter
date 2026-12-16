@@ -11,19 +11,7 @@ TITLE = "RX3 Frostbite Face Converter"
 
 
 def default_path():
-    bundled = Path(__file__).with_name("reference.fbx")
-    if bundled.is_file():
-        return str(bundled)
-    addon = bpy.context.preferences.addons.get(__package__)
-    return addon.preferences.default_fbx if addon else ""
-
-
-class RX3Preferences(bpy.types.AddonPreferences):
-    bl_idname = __package__
-    default_fbx: StringProperty(name="Default FC 26 head", subtype="FILE_PATH")
-
-    def draw(self, context):
-        self.layout.prop(self, "default_fbx")
+    return str(Path(__file__).with_name("basehead_0_mesh.fbx"))
 
 
 def draw_reference(layout, settings):
@@ -31,14 +19,7 @@ def draw_reference(layout, settings):
     row.label(text="FC 26 reference", icon="ARMATURE_DATA")
     row.prop(settings, "use_default")
     if settings.use_default:
-        path = default_path()
-        if path:
-            layout.label(text=Path(path).name, icon="FILE_3D")
-        addon = bpy.context.preferences.addons.get(__package__)
-        if addon and not Path(__file__).with_name("reference.fbx").is_file():
-            layout.prop(addon.preferences, "default_fbx", text="Default FBX")
-        elif not path:
-            layout.label(text="Uncheck Default to choose a file", icon="INFO")
+        layout.label(text=Path(default_path()).name, icon="FILE_3D")
     else:
         layout.prop(settings, "reference", text="Head FBX")
 
@@ -248,7 +229,7 @@ class RX3_PT_converter(bpy.types.Panel):
         layout.operator("rx3.convert_fc26", text="Single player…", icon="USER")
 
 
-CLASSES = (RX3Preferences, RX3Job, RX3Settings, RX3_UL_jobs, RX3_OT_scan, RX3_OT_batch, RX3_PT_converter)
+CLASSES = (RX3Job, RX3Settings, RX3_UL_jobs, RX3_OT_scan, RX3_OT_batch, RX3_PT_converter)
 
 
 def register():

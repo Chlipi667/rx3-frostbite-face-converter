@@ -11,9 +11,8 @@ with tempfile.TemporaryDirectory() as temp:
     import bpy
     assert bpy.ops.preferences.addon_install(filepath=str(package)) == {"FINISHED"}
     assert bpy.ops.preferences.addon_enable(module="rx3_face") == {"FINISHED"}
-    prefs = bpy.context.preferences.addons["rx3_face"].preferences
-    prefs.default_fbx = str(next((root/"26").glob("head*.fbx")))
     s = bpy.context.scene.rx3_settings
+    assert not s.reference
     assert s.use_default and s.hair_mode == "POLYINTERP_NEAREST"
     s.source = str(root)
     out = Path(temp)/"output"
@@ -33,3 +32,8 @@ with tempfile.TemporaryDirectory() as temp:
         for kind in ("hair", "haircap"):
             assert (out/head.name.replace("head",kind)).stat().st_size > 0
     print(bpy.app.version_string, s.summary)
+    single = out / "single"
+    job = s.jobs[0]
+    assert bpy.ops.rx3.convert_fc26(head=job.head, hair=job.hair, hairlod=job.hairlod,
+                                    output=str(single)) == {"FINISHED"}
+    assert len(list(single.glob("*.fbx"))) == 3

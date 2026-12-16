@@ -1,97 +1,91 @@
-# RX3 Frostbite Face Converter v0.6.0
+# RX3 Frostbite Face Converter
 
-Konwersja głowy, oczu, włosów i haircapu z FIFA 14–16 do trzech plików FBX ze szkieletem FC 26.
+Convert FIFA 14, 15 and 16 PC player models into rigged FC 26 FBX files in Blender 5.2 or 5.3. Process one player or scan a folder for a batch.
 
-**[Pobierz dodatek do Blendera 5.2 / 5.3](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/main/RX3_Face_Importer.zip)**
+**[Download the Blender add-on](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/main/RX3_Face_Importer.zip)** · [Version history](https://github.com/Chlipi667/rx3-frostbite-face-converter/tags)
 
-## Instalacja i aktualizacja
+## Install
 
-1. Pobierz powyższą paczkę RX3_Face_Importer.zip. W **Edit → Preferences → Add-ons → Install from Disk** wybierz ZIP, zezwól na zastąpienie poprzedniej wersji i włącz **RX3 Frostbite Face Converter**.
-2. W trybie Object Mode sprawdź nazwę polecenia **File → Import → Convert RX3 to FC 26 (v0.6.0)**. Jest też dostępne w **File → Export**. Jeżeli po aktualizacji nadal widzisz polecenie bez numeru, zamknij wszystkie okna Blendera i uruchom go ponownie.
-3. Do pełnej konwersji użyj tego polecenia bez wcześniejszego importowania siatek. Wybierz pusty katalog wynikowy. Po eksporcie dodatek zaznaczy wszystkie utworzone siatki i poda liczbę części w każdym FBX.
+1. Download `RX3_Face_Importer.zip` using the link above. Keep the ZIP intact.
+2. In Blender, open **Edit → Preferences → Add-ons → Install from Disk**. Select the ZIP and enable **RX3 Frostbite Face Converter**.
+3. In the 3D Viewport, switch to Object Mode and press **N**. Open the **RX3 Frostbite Face Converter** tab.
 
-**RX3 Preview Only (v0.6.0)** służy wyłącznie do podglądu geometrii i UV. Rozpoznaje nazwy FC 26, importuje oczy z head RX3 i domyślnie wyszukuje pasujący hairlod przy imporcie hair RX3. Podgląd nie generuje dodatkowych LOD-ów ani wag. Wygładzanie Shade Smooth jest stosowane na wszystkich siatkach źródłowych przed konwersją.
+The add-on uses Blender's built-in Python and FBX tools. The public ZIP contains no player meshes. Set **Default FBX** once to a local FC 26 head FBX and save Blender preferences. If your installation includes a bundled reference, **Default** uses it automatically. Clear **Default** to choose a different reference for the current job.
 
-Każda część trafia do osobnego obiektu z numerem od zera. Importer zachowuje kolejność części bez zgadywania, która jest haircapem. Pozycje przelicza na (x, -z, y)/100, UV na (u, 1-v). Import legacy zachowuje tylko geometrię i warstwy UV. Konwersja wykorzystuje wagi i szkielet z referencyjnej głowy FC 26.
+## Batch conversion
 
-Zakres eksperymentalny obejmuje nieskompresowane pliki RX3l z jednym strumieniem na część i odpowiadającymi sobie sekcjami opisu, wierzchołków i indeksów. Brak obsługi chunkzip i RX3b. Format opracowano na podstawie analizy fifa3D_main.py i fifa3D_functions.py z FIFA 3D Importer/Exporter 0.70.0a (Death GOD 7, arti-10). Implementacja niezależna od FIFA Tools i .NET.
+Choose a source folder and click **Scan RX3 folder**. The scanner searches subfolders and groups files by player ID. It accepts both flat folders and extracted game layouts.
 
-Testy na danych syntetycznych wymagają Pythona 3.13 z bpy 5.2.5 lub 5.3.1. Uruchom z katalogu repozytorium polecenie `python -B test_rx3.py`. Komunikat o błędnym indeksie jest częścią testu wycofania importu. Test integracyjny uruchom przez `python check_fabianski.py "ścieżka/FABIAŃSKI"` po rozpakowaniu archiwum. Potrzebne są podfoldery 14, 15, 16 i 26. Dane referencyjne nie wchodzą w skład dodatku.
-
-Budowa paczki z katalogu repozytorium przez `zip RX3_Face_Importer.zip rx3_face/*.py`.
-
-## Konwersja do FC 26
-
-W Blenderze 5.2 lub 5.3 w nowej scenie w trybie obiektowym wybierz **File → Export → Convert RX3 to FC 26 (v0.6.0)**. Podaj head RX3, hair RX3 (z haircapem), hairlod RX3, referencyjny FBX głowy FC 26 oraz pusty katalog. Dodatek wybiera największą siatkę head_mat: i zachowuje jej szkielet. Po konwersji ukrywa referencyjne siatki. Alternatywnie po pobraniu źródeł:
-
-```
-blender --background --factory-startup --python-exit-code 1 --python convert_fc26.py -- head.rx3 hair.rx3 reference.fbx output
+```text
+sceneassets/
+  heads/head_164835_0.rx3
+  hair/hair_164835_0_0.rx3
+  hairlod/hairlod_164835_0_0.rx3
 ```
 
-Pole Hair LOD RX3 można zostawić puste, jeśli plik hairlod_ID_0_0.rx3 leży obok hair_ID_0_0.rx3 lub w sąsiednim katalogu hairlod. CLI przyjmuje po katalogu wyjściowym opcjonalne argumenty w kolejności tryb wag, ścieżka hairlod, rocznik (np. `NEAREST hairlod.rx3 16`).
+Review detected editions and select players in the queue. Missing or ambiguous matches are skipped. Select a row to see its source path and any error. Keep different editions of the same player in separate folders. Each player needs a head with eyes, a hair file with at least a haircap, and a hair LOD.
 
-### Struktura eksportu
+Select the reference, hair weights and output directory, then click **Convert selected**. Blender processes one player at a time and removes temporary scene objects after each export. A failed player does not stop the queue. Press **Esc** to stop between players. FBX files already written remain on disk.
 
-ID pochodzi z nazwy head_ID_0.rx3. Wszystkie siatki RX3 otrzymują Shade Smooth podczas importu.
+### Single player and preview
 
-| Plik | Nazwa obiektu | LOD |
-| --- | --- | --- |
-| head.fbx | head_mat:head_ID_0_0_mesh_lod | .000, .001, .002 |
-| head.fbx | eyes_mat:head_ID_0_0_mesh_lod | .000, .001 |
-| hair.fbx | hair_mat:hair_ID_0_0_mesh_lod | .000, jeśli obecny |
-| hair.fbx | hairlod_mat:hair_ID_0_0_mesh_lod | .001 lub .000 bez hair_mat |
-| haircap.fbx | haircap_mat:haircap_ID_0_0_mesh_lod | .000 |
+**Single player…** opens the same conversion dialog as **File → Export → Convert RX3 to FC 26**. It keeps converted meshes in the scene. The optional Hair LOD field can be left blank when the matching file is next to the hair RX3 or in the sibling hairlod directory. Override **Source game** for modified files if detection is incorrect.
 
-Pojedynczą siatkę w hair RX3 traktujemy jako haircap. Przy dwóch siatkach pierwsza to włosy, druga to haircap. Niższe LOD-y głowy i oczu powstają przez Decimate z docelowymi liczbami 1410 i 636 trójkątów dla głowy oraz 32 dla oczu. Wynik może różnić się o kilka trójkątów. Włosy LOD pochodzą bezpośrednio z hairlod RX3.
+**File → Import → RX3 Preview Only** loads the original geometry and UVs without binding, alignment, extra LODs or export.
 
-### Pozycja i skala przed konwersją
+## Output
 
-| Gra | Przesunięcie Y | Skala głowy, oczu, włosów, Hair LOD i haircapu |
-| --- | --- | --- |
-| FIFA 14 | −0,02787 m | 1,055041116 |
-| FIFA 15 | 0 | 1,055041116 |
-| FIFA 16 | 0 | 1 |
+Each conversion uses one local timestamp in day, month, year, hour, minute, second and hundredths of a second order. Existing files are preserved. A collision advances the timestamp by one hundredth of a second.
 
-Tryb Auto rozpoznaje FIFA 16 po drugiej mapie UV oczu. Przy jednej mapie odróżnia FIFA 14 (i0 w 4u8) od FIFA 15 (4u16). Dla zmodyfikowanych RX3 wybierz rocznik ręcznie. Podgląd pozostawia surową geometrię.
+| Example filename | Meshes |
+| --- | --- |
+| `head_164835_1612202609173000.fbx` | Head LOD 000–002 and eyes LOD 000–001 |
+| `hair_164835_1612202609173000.fbx` | Hair LOD 000 and hairlod LOD 001, or hairlod LOD 000 alone |
+| `haircap_164835_1612202609173000.fbx` | Haircap LOD 000 |
 
-Po przesunięciu całego zestawu skalujemy go wokół XYZ (0, −0,05095, 1,7158) m. Punkt i skala wynikają z porównania górnej części głowy oraz wysokości czubka Fabiańskiego w FIFA 15 i 16. Maska przypisana do UV chroni 214 punktów szyi, a w obszarze przejściowym stopniuje skalę na 271 punktach. Nie zmieniamy oryginalnej topologii LOD 0. Konwersja zatrzyma się, jeśli w starszej głowie zabraknie punktów UV wymaganych przez maskę. Kalibrację sprawdzono na jednym zawodniku. Tabelę można odtworzyć poleceniem `python calibrate_neck.py 15/head_164835_0.rx3 16/head_164835_0.rx3`.
+Internal names keep the FC 26 format, such as `eyes_mat:head_164835_0_0_mesh_lod.000`. The ID comes from the source head filename. Each file includes the reference skeleton.
 
-### Oczy i tekstura common
+## Conversion settings
 
-Oba LOD-y oczu mają wyłącznie grupę Head z wagą 1. Skala UV oczu wynosi 1,66667 dla FIFA 14 i 15 oraz 0,75 dla FIFA 16. Dla innych układów wybierz rocznik ręcznie. Skalujemy UVChannel0 wokół (0,5, 0,5). Istniejący drugi kanał zachowujemy, brakujący kopiujemy z przeskalowanego pierwszego. Dopasowanie tekstury common wymaga sprawdzenia w grze.
+| Source | Auto detection | Y translation | Head scale | Eye UV scale |
+| --- | --- | --- | --- | --- |
+| FIFA 14 | One eye UV layer, 4u8 bone indices | −0.02787 m | 1.055041116 | 1.66667 |
+| FIFA 15 | One eye UV layer, 4u16 bone indices | 0 | 1.055041116 | 1.66667 |
+| FIFA 16 | Two eye UV layers | 0 | 1 | 0.75 |
 
-### Wspólne przesunięcie XYZ
+All source meshes use smooth shading. Older heads, eyes, hair, hair LOD and haircaps share the pivot (0, −0.05095, 1.7158) m. A UV mask protects 214 neck vertices and blends 271 transition vertices. **XYZ offset** moves all output meshes together after binding and LOD generation. The skeleton stays in place.
 
-Pole **Model XYZ offset** przesuwa głowę, oczy, włosy i haircap wraz ze wszystkimi LOD-ami o ten sam wektor w osiach Blendera. Domyślnie (0, 0, 0) zachowuje wynik automatycznej korekty. Przesunięcie jest nakładane na geometrię po transferze wag i utworzeniu LOD-ów. Szkielet FC 26 pozostaje na miejscu. W CLI dopisz np. `--offset 0 -0.01 0.002`.
+Head weights transfer by one-to-one UV matching. Temporary projections separate coincident mouth UVs by ±0.00001. Eye meshes use the Head bone at weight 1. Eye UVChannel0 scales around (0.5, 0.5). The second UV layer is preserved when present and copied from the first otherwise. Hair meshes receive a VColor1 byte color attribute on face corners.
 
-### Głowa i włosy
+| Hair transfer | CLI argument |
+| --- | --- |
+| Nearest Face Interpolated (default) | `POLYINTERP_NEAREST` |
+| Nearest Edge Interpolated | `EDGEINTERP_NEAREST` |
+| Nearest Vertex | `NEAREST` |
 
-Konwerter zakłada tę samą liczbę wierzchołków głowy i zgodne pary nakładających się UV. Dla każdej pary porównuje zbiory UV sąsiadów, rozsuwa punkty w projekcji o ±0,00001 i wymaga jednoznacznego przypisania najbliższych wierzchołków bez powtórzeń. Tymczasowe kopie z Shape Keys są usuwane. Pierwotne UV głowy pozostają bez zmian. Druga warstwa to kopia pierwszej, jeśli RX3 zawiera tylko jedną. Włosy i haircap zachowują oba kanały. Dodatek tworzy dla nich VColor1 (Face Corner, Byte Color) z domyślnymi wartościami Blendera.
+## Command line
 
-## Transfer wag włosów i haircapu
+Run from the repository root with Blender 5.2 or 5.3.
 
-W oknie eksportu wybierz **Hair & Haircap Weights**. Z linii poleceń można dopisać identyfikator trybu po katalogu wyjściowym, również w check_conversion.py.
+```sh
+blender --background --factory-startup --python-exit-code 1 --python convert_fc26.py -- head_164835_0.rx3 hair_164835_0_0.rx3 reference.fbx output POLYINTERP_NEAREST hairlod_164835_0_0.rx3 16 --offset 0 0 0
+```
 
-| Opcja | Argument | Działanie |
-| --- | --- | --- |
-| Nearest Vertex | `NEAREST` | Kopiuje wagi najbliższego wierzchołka głowy (domyślnie) |
-| Nearest Edge Interpolated | `EDGEINTERP_NEAREST` | Interpoluje wagi na najbliższej krawędzi |
-| Nearest Face Interpolated | `POLYINTERP_NEAREST` | Interpoluje wagi na powierzchni najbliższej ściany |
+The last three positional arguments are optional in order. The CLI requires an explicit reference.
 
-Transfer wag głowy pozostaje 1:1 w przestrzeni UV. Sprawdzono ponowny import FBX w Blenderze na modelach Fabiańskiego. Zachowanie szyi, drugiej mapy UV włosów i animacji w grze wymaga weryfikacji. FC 27 pozostaje poza zakresem tej wersji.
+## Development and validation
 
-## Testy i wersje
+Use Python 3.13 with `bpy==5.2.5` or `bpy==5.3.1` in a separate environment. Run integration tests in fresh processes. The fixture directory must contain the original 14, 15, 16 and 26 folders. Game files are excluded from Git.
 
-Do lokalnych testów użyj Pythona 3.13 w osobnym środowisku z `python -m pip install bpy==5.2.5` lub `bpy==5.3.1`. Sprawdź interpolację przez `python test_hair.py`. Sam dodatek nie wymaga instalacji tych pakietów.
+```sh
+python -m unittest test_files test_rx3 test_hair
+python check_fabianski.py /path/to/fixtures
+python check_conversion.py /path/to/fixtures /path/to/new-output
+python check_batch.py /path/to/fixtures RX3_Face_Importer.zip
+python check_upgrade.py previous.zip RX3_Face_Importer.zip
+zip RX3_Face_Importer.zip rx3_face/*.py
+```
 
-Test w osobnym procesie Pythona z bpy: `python check_conversion.py /ścieżka/FABIAŃSKI /nowy/katalog`. Weryfikuje pliki po ponownym imporcie FBX. Nie obejmuje importu do gry.
+The reader supports uncompressed PC RX3l geometry. It does not handle chunkzip or RX3b. The reference needs a rigged head_mat mesh with matching UV topology and a Head bone. Lower head and eye LODs use Decimate. Calibration used Łukasz Fabiański's FIFA 15 and 16 models. Run `python calibrate_neck.py old/head_164835_0.rx3 new/head_164835_0.rx3` to reproduce the mask. Results on other topologies, common eye textures and in-game animations require separate validation. FC 27 morph export is outside this version.
 
-### Archiwalne paczki
-
-- [v0.1](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.1/RX3_Face_Importer.zip) — Importer z wagami i kolorami (rekonstrukcja)
-- [v0.2](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.2/RX3_Face_Importer.zip) — Legacy, geometria i UV (rekonstrukcja)
-- [v0.3](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.3/RX3_Face_Importer.zip) — Konwersja do FC 26
-
-- [v0.4](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/v0.4/RX3_Face_Importer.zip) — wybór transferu wag włosów
-
-Test aktualizacji dodatku w osobnym procesie Pythona z bpy: `python check_upgrade.py poprzednia_wersja.zip RX3_Face_Importer.zip`.
+The RX3 layout was studied using FIFA 3D Importer/Exporter 0.70.0a by Death GOD 7 and arti-10.

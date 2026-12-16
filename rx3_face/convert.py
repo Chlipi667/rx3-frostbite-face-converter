@@ -6,6 +6,7 @@ from mathutils import Matrix
 from mathutils.kdtree import KDTree
 from .importer import populate, hairlod_file, fc_name
 from .reader import parse
+from .files import export_paths
 from .neck import PIVOT, SCALE, INFLUENCE
 
 
@@ -199,15 +200,13 @@ def export_group(path, rig, objects):
         raise RuntimeError(f"Export failed: {path.name}")
 
 
-def convert(head_path, hair_path, reference, output, hair_mode="NEAREST",
+def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEAREST",
             hairlod_path=None, year="AUTO", model_offset=(0, 0, 0)):
     if hair_mode not in {item[0] for item in HAIR_MODES}:
         raise ValueError(f"Unknown hair transfer mode: {hair_mode}")
     output = Path(output)
     output.mkdir(exist_ok=True, parents=True)
     groups = {"head": [], "hair": [], "haircap": []}
-    if any((output / (name+".fbx")).exists() for name in groups):
-        raise FileExistsError("Choose a new output directory")
     head_path, hair_path = Path(head_path), Path(hair_path)
     tokens = head_path.stem.split("_")
     if len(tokens) < 2 or not tokens[1].isdigit():
@@ -299,8 +298,9 @@ def convert(head_path, hair_path, reference, output, hair_mode="NEAREST",
                 block.name = name
                 if block.name != name:
                     raise ValueError(f"Cannot assign FBX name {name}")
-        for file, objects in groups.items():
-            export_group(output / (file+".fbx"), rig, objects)
+        with export_paths(output, player) as paths:
+            for file, objects in groups.items():
+                export_group(paths[file], rig, objects)
     finally:
         for block, name in occupied:
             block.rename(name, mode="ALWAYS")
@@ -309,7 +309,7 @@ def convert(head_path, hair_path, reference, output, hair_mode="NEAREST",
 
 class RX3_OT_convert(bpy.types.Operator):
     bl_idname = "rx3.convert_fc26"
-    bl_label = "Convert RX3 to FC 26 (v0.6.0)"
+    bl_label = "Convert RX3 to FC 26 (v0.7.0)"
     bl_options = {"UNDO"}
 
     head: bpy.props.StringProperty(name="Head RX3", subtype="FILE_PATH")
@@ -319,21 +319,34 @@ class RX3_OT_convert(bpy.types.Operator):
         ("AUTO", "Auto (RX3 layout)", ""), ("14", "FIFA 14", ""),
         ("15", "FIFA 15", ""), ("16", "FIFA 16", "")])
     model_offset: bpy.props.FloatVectorProperty(name="Model XYZ offset", size=3, precision=5)
+    use_default: bpy.props.BoolProperty(name="Default", default=True)
     reference: bpy.props.StringProperty(name="FC 26 Head FBX", subtype="FILE_PATH")
-    hair_mode: bpy.props.EnumProperty(name="Hair & Haircap Weights", items=HAIR_MODES, default="NEAREST")
+    hair_mode: bpy.props.EnumProperty(name="Hair & Haircap Weights", items=HAIR_MODES, default="POLYINTERP_NEAREST")
     output: bpy.props.StringProperty(name="Output directory", subtype="DIR_PATH")
+
+    def draw(self, context):
+        from .sidebar import draw_reference
+        for key in ("head", "hair", "hairlod", "year"):
+            self.layout.prop(self, key)
+        draw_reference(self.layout.box(), self)
+        self.layout.prop(self, "hair_mode")
+        self.layout.prop(self, "model_offset")
+        self.layout.prop(self, "output")
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self, width=600)
 
     def execute(self, context):
-        if not all((self.head, self.hair, self.reference, self.output)):
+        from .sidebar import default_path
+        ref = default_path() if self.use_default and not (self.properties.is_property_set("reference")
+              and not self.properties.is_property_set("use_default")) else self.reference
+        if not all((self.head, self.hair, ref, self.output)):
             self.report({"ERROR"}, "Select all files and an output directory")
             return {"CANCELLED"}
         before = set(bpy.data.objects)
         try:
             result = convert(*(bpy.path.abspath(p) for p in
-                               (self.head, self.hair, self.reference, self.output)),
+                               (self.head, self.hair, str(ref), self.output)),
                              hair_mode=self.hair_mode, year=self.year,
                              hairlod_path=bpy.path.abspath(self.hairlod) if self.hairlod else None,
                              model_offset=self.model_offset)
@@ -350,8 +363,7 @@ class RX3_OT_convert(bpy.types.Operator):
         for obj in result:
             obj.select_set(True)
         context.view_layer.objects.active = result[0]
-        self.report({"INFO"}, f"v0.6.0: head.fbx (3 head + 2 eyes), hair.fbx "
-                              f"({len(result)-6} incl. Hair LOD), haircap.fbx (1)")
+        self.report({"INFO"}, f"Exported {len(result)} meshes in 3 timestamped FBX files")
         return {"FINISHED"}
 
 

@@ -10,7 +10,7 @@ from rx3_face.convert import convert
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("paths", nargs=4)
-    parser.add_argument("hair_mode", nargs="?", default="NEAREST")
+    parser.add_argument("hair_mode", nargs="?", default="POLYINTERP_NEAREST")
     parser.add_argument("hairlod", nargs="?")
     parser.add_argument("year", nargs="?", default="AUTO", choices=["AUTO", "14", "15", "16"])
     parser.add_argument("--offset", type=float, nargs=3, default=(0, 0, 0))

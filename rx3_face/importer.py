@@ -100,7 +100,7 @@ class IMPORT_SCENE_OT_rx3_face(bpy.types.Operator, ImportHelper):
 
 
 def menu(self, context):
-    self.layout.operator(IMPORT_SCENE_OT_rx3_face.bl_idname, text="RX3 Preview Only (v0.6.0)")
+    self.layout.operator(IMPORT_SCENE_OT_rx3_face.bl_idname, text="RX3 Preview Only (v0.7.0)")
 
 
 def register():

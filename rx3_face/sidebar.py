@@ -1,0 +1,263 @@
+"""Viewport controls and an interruptible, one-player-at-a-time export queue."""
+from pathlib import Path
+import bpy
+from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatVectorProperty,
+                       IntProperty, PointerProperty, StringProperty)
+from .convert import HAIR_MODES, convert, source_year
+from .files import discover
+from .reader import parse
+
+TITLE = "RX3 Frostbite Face Converter"
+
+
+def default_path():
+    bundled = Path(__file__).with_name("reference.fbx")
+    if bundled.is_file():
+        return str(bundled)
+    addon = bpy.context.preferences.addons.get(__package__)
+    return addon.preferences.default_fbx if addon else ""
+
+
+class RX3Preferences(bpy.types.AddonPreferences):
+    bl_idname = __package__
+    default_fbx: StringProperty(name="Default FC 26 head", subtype="FILE_PATH")
+
+    def draw(self, context):
+        self.layout.prop(self, "default_fbx")
+
+
+def draw_reference(layout, settings):
+    row = layout.row()
+    row.label(text="FC 26 reference", icon="ARMATURE_DATA")
+    row.prop(settings, "use_default")
+    if settings.use_default:
+        path = default_path()
+        if path:
+            layout.label(text=Path(path).name, icon="FILE_3D")
+        addon = bpy.context.preferences.addons.get(__package__)
+        if addon and not Path(__file__).with_name("reference.fbx").is_file():
+            layout.prop(addon.preferences, "default_fbx", text="Default FBX")
+        elif not path:
+            layout.label(text="Uncheck Default to choose a file", icon="INFO")
+    else:
+        layout.prop(settings, "reference", text="Head FBX")
+
+
+class RX3Job(bpy.types.PropertyGroup):
+    head: StringProperty()
+    hair: StringProperty()
+    hairlod: StringProperty()
+    year: StringProperty()
+    status: StringProperty()
+    detail: StringProperty()
+    enabled: BoolProperty(default=True)
+
+
+def invalidate(settings, context):
+    settings.jobs.clear()
+    settings.summary = ""
+
+
+class RX3Settings(bpy.types.PropertyGroup):
+    source: StringProperty(name="Source folder", subtype="DIR_PATH", update=invalidate)
+    output: StringProperty(name="Output directory", subtype="DIR_PATH")
+    use_default: BoolProperty(name="Default", default=True)
+    reference: StringProperty(name="FC 26 head", subtype="FILE_PATH")
+    hair_mode: EnumProperty(name="Hair weights", items=HAIR_MODES, default="POLYINTERP_NEAREST")
+    model_offset: FloatVectorProperty(name="XYZ offset", size=3, precision=5)
+    jobs: CollectionProperty(type=RX3Job)
+    index: IntProperty()
+    summary: StringProperty()
+    running: BoolProperty(default=False, options={"SKIP_SAVE"})
+
+
+class RX3_UL_jobs(bpy.types.UIList):
+    def draw_item(self, context, layout, data, item, icon, active_data, active_propname):
+        row = layout.row(align=True)
+        if item.status != "Skipped":
+            row.prop(item, "enabled", text="")
+        row.label(text=item.name)
+        row.label(text="FIFA " + item.year if item.year else "—")
+        row.label(text=item.status, icon={"Done": "CHECKMARK", "Skipped": "ERROR",
+                                        "Failed": "ERROR"}.get(item.status, "TIME"))
+
+
+class RX3_OT_scan(bpy.types.Operator):
+    bl_idname = "rx3.scan"
+    bl_label = "Scan RX3 folder"
+
+    def execute(self, context):
+        s = context.scene.rx3_settings
+        if not s.source or s.running:
+            return {"CANCELLED"}
+        invalidate(s, context)
+        s.index = 0
+        try:
+            for player, files, issue in discover(bpy.path.abspath(s.source)):
+                job = s.jobs.add()
+                job.name, job.head = player, str(files[0])
+                try:
+                    head, eyes = parse(files[0].read_bytes())
+                    job.year = source_year(head, eyes)
+                    if issue:
+                        raise ValueError(issue)
+                    job.hair, job.hairlod = map(str, files[1:])
+                    job.status = "Ready"
+                except (ValueError, OSError) as exc:
+                    job.status, job.detail, job.enabled = "Skipped", str(exc), False
+        except (OSError, ValueError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        ready = sum(j.enabled for j in s.jobs)
+        s.summary = f"{ready} ready  /  {len(s.jobs) - ready} skipped" if s.jobs else "No head RX3 files found"
+        return {"FINISHED"}
+
+
+def export_job(context, job, reference, output, mode, offset):
+    # Only remove data created by this synchronous conversion.
+    pools = (bpy.data.objects, bpy.data.meshes, bpy.data.armatures, bpy.data.actions,
+             bpy.data.materials, bpy.data.images, bpy.data.collections)
+    before = [set(pool) for pool in pools]
+    active, selected = context.view_layer.objects.active, list(context.selected_objects)
+    try:
+        convert(job.head, job.hair, reference, output, mode, job.hairlod, "AUTO", offset)
+    finally:
+        created = [item for pool, old in zip(pools, before) for item in pool if item not in old]
+        if created:
+            bpy.data.batch_remove(ids=created)
+        for obj in selected:
+            obj.select_set(True)
+        context.view_layer.objects.active = active
+
+
+class RX3_OT_batch(bpy.types.Operator):
+    bl_idname = "rx3.batch"
+    bl_label = "Convert selected"
+    _timer = None
+
+    def execute(self, context):
+        s = context.scene.rx3_settings
+        if s.running or context.mode != "OBJECT":
+            self.report({"ERROR"}, "Use Object Mode and finish the active batch first")
+            return {"CANCELLED"}
+        ref = default_path() if s.use_default else s.reference
+        if not ref or not Path(bpy.path.abspath(ref)).is_file() or not s.output:
+            self.report({"ERROR"}, "Choose a valid FC 26 reference and an output folder")
+            return {"CANCELLED"}
+        self.queue = [j for j in s.jobs if j.enabled and j.status != "Skipped"]
+        if not self.queue:
+            self.report({"WARNING"}, "Scan the source folder and select a complete set")
+            return {"CANCELLED"}
+        self.job_args = (bpy.path.abspath(ref), bpy.path.abspath(s.output),
+                        s.hair_mode, tuple(s.model_offset))
+        self.done = self.failed = 0
+        for job in self.queue:
+            job.status, job.detail = "Queued", ""
+        s.running = True
+        if bpy.app.background:
+            while self.step(context):
+                pass
+            return self.finish(context)
+        wm = context.window_manager
+        self._timer = wm.event_timer_add(.1, window=context.window)
+        wm.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def step(self, context):
+        job = self.queue[self.done + self.failed]
+        try:
+            export_job(context, job, *self.job_args)
+            job.status = "Done"
+            self.done += 1
+        except Exception as exc:
+            job.status, job.detail = "Failed", str(exc)
+            self.failed += 1
+            print(f"RX3 {job.head}: {exc}")
+        count = self.done + self.failed
+        context.scene.rx3_settings.summary = f"{count} / {len(self.queue)} processed"
+        return count < len(self.queue)
+
+    def modal(self, context, event):
+        if event.type == "ESC":
+            return self.finish(context)
+        if event.type == "TIMER":
+            if not self.step(context):
+                return self.finish(context)
+            if context.area:
+                context.area.tag_redraw()
+        return {"RUNNING_MODAL"}
+
+    def finish(self, context):
+        if self._timer:
+            context.window_manager.event_timer_remove(self._timer)
+            self._timer = None
+        s = context.scene.rx3_settings
+        s.running = False
+        left = self.queue[self.done + self.failed:]
+        for job in left:
+            job.status = "Ready"
+        s.summary = f"{self.done} exported / {self.failed} failed / {len(left)} pending"
+        self.report({"WARNING"} if self.failed else {"INFO"}, s.summary)
+        if context.area:
+            context.area.tag_redraw()
+        return {"FINISHED"}
+
+    def cancel(self, context):
+        self.finish(context)
+
+
+class RX3_PT_converter(bpy.types.Panel):
+    bl_idname = "RX3_PT_converter"
+    bl_label = TITLE
+    bl_category = TITLE
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+
+    def draw(self, context):
+        s = context.scene.rx3_settings
+        layout = self.layout
+        col = layout.column()
+        col.enabled = not s.running
+        box = col.box()
+        box.label(text="Source models", icon="MESH_DATA")
+        box.prop(s, "source", text="")
+        box.operator("rx3.scan", icon="VIEWZOOM")
+        if s.jobs:
+            box.template_list("RX3_UL_jobs", "", s, "jobs", s, "index", rows=4)
+            if 0 <= s.index < len(s.jobs):
+                job = s.jobs[s.index]
+                box.label(text=bpy.path.relpath(job.head, start=bpy.path.abspath(s.source)), icon="FILE")
+                if job.detail:
+                    box.label(text=job.detail, icon="ERROR")
+        draw_reference(col.box(), s)
+        box = col.box()
+        box.label(text="Export settings", icon="EXPORT")
+        box.prop(s, "hair_mode", text="")
+        box.prop(s, "model_offset")
+        box.label(text="Output directory")
+        box.prop(s, "output", text="")
+        count = sum(j.enabled for j in s.jobs)
+        row = col.row()
+        row.enabled = bool(s.output and count)
+        row.scale_y = 1.5
+        row.operator("rx3.batch", text=f"Convert selected ({count})", icon="PLAY")
+        if s.summary:
+            layout.label(text=s.summary)
+        if s.running:
+            layout.label(text="Esc stops after this player")
+        layout.operator("rx3.convert_fc26", text="Single player…", icon="USER")
+
+
+CLASSES = (RX3Preferences, RX3Job, RX3Settings, RX3_UL_jobs, RX3_OT_scan, RX3_OT_batch, RX3_PT_converter)
+
+
+def register():
+    for cls in CLASSES:
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.rx3_settings = PointerProperty(type=RX3Settings)
+
+
+def unregister():
+    del bpy.types.Scene.rx3_settings
+    for cls in reversed(CLASSES):
+        bpy.utils.unregister_class(cls)

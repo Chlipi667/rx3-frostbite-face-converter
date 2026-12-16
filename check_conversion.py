@@ -7,7 +7,7 @@ import rx3_face
 from rx3_face.reader import parse, DESCRIPTION, VERTICES, INDICES
 
 root, output = map(Path, sys.argv[1:3])
-mode = sys.argv[3] if len(sys.argv) > 3 else "NEAREST"
+mode = sys.argv[3] if len(sys.argv) > 3 else "POLYINTERP_NEAREST"
 
 
 def cap_only(data):
@@ -114,12 +114,15 @@ def check(year, bald=False, shift=None):
                 "hair": [("hairlod", 0, low)] if bald else
                         [("hair", 0, strands), ("hairlod", 1, low)],
                 "haircap": [("haircap", 0, cap)]}
+    head_file, = folder.glob("head_164835_*.fbx")
+    suffix = head_file.stem.split("_")[-1]
+    assert len(suffix) == 16 and suffix.isdigit()
     positions = {}
     for file, entries in expected.items():
         # Clear object names so Blender cannot silently append suffixes on import.
         for obj in list(bpy.data.objects):
             bpy.data.objects.remove(obj, do_unlink=True)
-        bpy.ops.wm.fbx_import(filepath=str(folder/(file+".fbx")))
+        bpy.ops.wm.fbx_import(filepath=str(folder/(file+"_164835_"+suffix+".fbx")))
         assert len([o for o in bpy.data.objects if o.type == "MESH"]) == len(entries)
         for kind, level, part in entries:
             name = f"{kind}_mat:{file}_164835_0_0_mesh_lod.{level:03d}"

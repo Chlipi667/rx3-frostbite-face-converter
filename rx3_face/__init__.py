@@ -1,9 +1,9 @@
 bl_info = {
     "name": "RX3 Frostbite Face Converter",
     "author": "RX3 Frostbite Face Converter",
-    "version": (0, 6, 0),
+    "version": (0, 7, 0),
     "blender": (5, 2, 0),
-    "location": "File > Import, File > Export",
+    "location": "3D Viewport > Sidebar > RX3 Frostbite Face Converter",
     "category": "Import-Export",
 }
 
@@ -13,7 +13,7 @@ def register():
     # Reload dependencies first so the registered operators use the installed code.
     import importlib
     import sys
-    for name in ("reader", "neck", "importer", "convert"):
+    for name in ("reader", "neck", "files", "importer", "convert", "sidebar"):
         module = sys.modules.get(f"{__package__}.{name}")
         if module is not None:
             importlib.reload(module)
@@ -24,9 +24,13 @@ def register():
     bpy.utils.register_class(convert.RX3_OT_convert)
     bpy.types.TOPBAR_MT_file_export.append(convert.menu)
     bpy.types.TOPBAR_MT_file_import.append(convert.menu)
+    from . import sidebar
+    sidebar.register()
 
 
 def unregister():
+    from . import sidebar
+    sidebar.unregister()
     from . import importer
     importer.unregister()
     import bpy

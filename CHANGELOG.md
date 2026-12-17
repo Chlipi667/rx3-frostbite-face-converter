@@ -1,0 +1,109 @@
+# Changelog
+
+Each release lists changes since the previous tag. Empty categories are omitted. The first two versions were reconstructed from development history.
+
+## v0.7.3
+
+### Added
+- Recovery ZIP with a separate module name for installations affected by a cached `rx3_face` namespace. See [recovery instructions](README.md#recovery-after-add-on-missing).
+- Tests for saved preferences, loading in a fresh process, and installing alongside an incomplete legacy directory.
+- This changelog and a build script for both packages.
+
+### Changed
+- Both ZIPs are rebuilt from source and the bundled base head on each build.
+
+### Fixed
+- Prevented simultaneous registration of two copies of the converter. Recovery bypasses an incomplete legacy module. It cannot restore files removed outside Blender.
+
+## v0.7.2
+
+### Added
+- Sidebar-only RX3 import button, action tooltips and help icons for the three sections.
+
+### Changed
+- Moved Single player above Convert selected and set the add-on author to Chliper.
+
+### Removed
+- File menu entries for RX3 import and FC 26 conversion.
+
+## v0.7.1
+
+### Added
+- Bundled FC 26 base head for both single and batch conversions.
+
+### Changed
+- Default loads the bundled FBX automatically. Clear it to select a custom file.
+
+### Removed
+- The preference for a separate local default FBX.
+
+## v0.7.0
+
+### Added
+- Viewport sidebar, recursive player discovery, edition detection in the queue, batch conversion and reference selection.
+- Timestamped filenames with collision handling for repeated exports.
+
+### Changed
+- Nearest Face Interpolated became the default hair transfer method.
+- Switched the README to English.
+
+### Removed
+- The restriction on output folders containing earlier exports.
+
+## v0.6.0
+
+### Added
+- FIFA 14 Y correction, shared scaling of older models and UV-based neck protection.
+- FIFA 14 and 15 detection using bone index formats.
+
+### Changed
+- Eye UV multipliers to 1.66667 for FIFA 14/15 and 0.75 for FIFA 16.
+
+## v0.5.2
+
+### Fixed
+- Reloaded submodules when updating the add-on in the same Blender session.
+- Applied smooth shading to all source meshes before conversion.
+
+### Added
+- FC 26 preview names, matching hair LOD discovery and a versioned conversion command in the Import menu.
+
+## v0.5.1
+
+### Changed
+- Applied one shared XYZ offset to all meshes and LODs.
+
+### Removed
+- Separate eye position and UV offset controls.
+
+## v0.5
+
+### Added
+- FC 26 mesh names, eye conversion, lower head and eye LODs, hair LOD import and smooth shading.
+- Support for haircaps without a main hair mesh.
+
+## v0.4
+
+### Added
+- Nearest Edge Interpolated and Nearest Face Interpolated hair transfer options.
+
+### Changed
+- Used Blender defaults for VColor1.
+
+## v0.3
+
+### Added
+- FC 26 conversion with UV-based weight transfer, mouth overlap handling, armature binding and FBX export.
+
+## v0.2
+
+### Changed
+- Legacy import keeps geometry and UVs for conversion.
+
+### Removed
+- Import of source vertex groups and color attributes.
+
+## v0.1
+
+### Added
+- Initial PC RX3 reader and Blender importer for geometry, UV layers, weights and packed color channels.

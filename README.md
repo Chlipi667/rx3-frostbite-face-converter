@@ -1,8 +1,8 @@
-# RX3 Frostbite Face Converter v0.7.2
+# RX3 Frostbite Face Converter v0.7.3
 
 Convert FIFA 14, 15 and 16 PC player models into rigged FC 26 FBX files in Blender 5.2 or 5.3. Process one player or scan a folder for a batch.
 
-**[Download the Blender add-on](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/main/RX3_Face_Importer.zip)** · [Version history](https://github.com/Chlipi667/rx3-frostbite-face-converter/tags)
+**[Download the Blender add-on](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/main/RX3_Face_Importer.zip)** · [Changelog](CHANGELOG.md) · [Version history](https://github.com/Chlipi667/rx3-frostbite-face-converter/tags)
 
 ## Install
 
@@ -13,6 +13,14 @@ Convert FIFA 14, 15 and 16 PC player models into rigged FC 26 FBX files in Blend
 All controls are in the sidebar. Hover over the info icon next to a section title for help or click it to open the hint.
 
 The add-on uses Blender’s built-in Python and FBX tools. **Default** is enabled for both batch and single-player conversions. It loads the bundled FC 26 base head (`basehead_0_mesh.fbx`) automatically. Clear **Default** to choose your own FC 26 head FBX.
+
+## Recovery after “Add-on missing”
+
+If Blender reports `_NamespacePath` for `rx3_face` after reinstalling, close all Blender windows and reopen Blender. Check Preferences → Add-ons and enable the converter if listed. Blender can keep an incomplete package in memory after the installer has restored its files.
+
+If the problem persists, disable the old entry, including any missing entry for `rx3_face`, and save preferences. Close Blender. Move the old `rx3_face` folder outside the add-ons directory as a backup if it exists. On Windows with Blender 5.2 the default directory is `%APPDATA%\Blender Foundation\Blender\5.2\scripts\addons`.
+
+Install the [Recovery ZIP](https://github.com/Chlipi667/rx3-frostbite-face-converter/raw/main/RX3_Face_Recovery.zip) from Downloads. Enable the converter, save preferences and restart Blender. Recovery contains the same converter and base head under the separate module name `rx3_frostbite_face_converter`. Keep only one copy enabled and use the same package for subsequent updates.
 
 ## Batch conversion
 
@@ -85,7 +93,8 @@ python check_fabianski.py /path/to/fixtures
 python check_conversion.py /path/to/fixtures /path/to/new-output
 python check_batch.py /path/to/fixtures RX3_Face_Importer.zip
 python check_upgrade.py previous.zip RX3_Face_Importer.zip
-zip RX3_Face_Importer.zip rx3_face/*.py rx3_face/basehead_0_mesh.fbx
+python build_addon.py
+python check_restart.py
 ```
 
 The reader supports uncompressed PC RX3l geometry. It does not handle chunkzip or RX3b. The reference needs a rigged head_mat mesh with matching UV topology and a Head bone. Lower head and eye LODs use Decimate. Calibration used Łukasz Fabiański's FIFA 15 and 16 models. Run `python calibrate_neck.py old/head_164835_0.rx3 new/head_164835_0.rx3` to reproduce the mask. Results on other topologies, common eye textures and in-game animations require separate validation. FC 27 morph export is outside this version.

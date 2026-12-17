@@ -7,3 +7,4 @@ __pycache__/
 *.rar
 *.zip
 !RX3_Face_Importer.zip
+!RX3_Face_Recovery.zip

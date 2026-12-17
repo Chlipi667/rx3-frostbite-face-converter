@@ -1,7 +1,8 @@
 bl_info = {
     "name": "RX3 Frostbite Face Converter",
     "author": "Chliper",
-    "version": (0, 7, 2),
+    "description": "Convert FIFA RX3 player models to FC 26 FBX files",
+    "version": (0, 7, 3),
     "blender": (5, 2, 0),
     "location": "3D Viewport > Sidebar > RX3 Frostbite Face Converter",
     "category": "Import-Export",
@@ -12,6 +13,9 @@ VERSION = ".".join(map(str, bl_info["version"]))
 
 
 def register():
+    import bpy
+    if hasattr(bpy.types, "RX3_PT_converter"):
+        raise RuntimeError("Disable the other RX3 Frostbite Face Converter installation first.")
     # Blender may reload only __init__ when replacing a legacy ZIP in-session.
     # Reload dependencies first so the registered operators use the installed code.
     import importlib
@@ -22,7 +26,6 @@ def register():
             importlib.reload(module)
     from . import importer
     importer.register()
-    import bpy
     from . import convert
     bpy.utils.register_class(convert.RX3_OT_convert)
     from . import sidebar

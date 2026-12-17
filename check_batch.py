@@ -9,8 +9,7 @@ with tempfile.TemporaryDirectory() as temp:
     os.environ["BLENDER_USER_SCRIPTS"] = temp
     sys.path = [p for p in sys.path if Path(p).resolve() != Path(__file__).parent.resolve()]
     import bpy
-    assert bpy.ops.preferences.addon_install(filepath=str(package)) == {"FINISHED"}
-    assert bpy.ops.preferences.addon_enable(module="rx3_face") == {"FINISHED"}
+    assert bpy.ops.preferences.addon_install(filepath=str(package), enable_on_install=True) == {"FINISHED"}
     s = bpy.context.scene.rx3_settings
     assert not s.reference
     assert s.use_default and s.hair_mode == "POLYINTERP_NEAREST"

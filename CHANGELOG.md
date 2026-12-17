@@ -2,6 +2,14 @@
 
 Each release lists changes since the previous tag. Empty categories are omitted. The first two versions were reconstructed from development history.
 
+## v0.8.0
+
+### Fixed
+- Small UV shifts in modified FIFA 14 and 15 heads no longer cause false neck mask failures. A unique match within 0.0001 UV units can recover a missing mask point without editing head UVs.
+
+### Added
+- Distinct errors for missing and ambiguous neck UVs, plus regression tests for shifted points, the tolerance boundary and vertex reuse.
+
 ## v0.7.3
 
 ### Added

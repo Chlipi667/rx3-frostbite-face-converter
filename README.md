@@ -1,4 +1,4 @@
-# RX3 Frostbite Face Converter v0.7.3
+# RX3 Frostbite Face Converter v0.8.0
 
 Convert FIFA 14, 15 and 16 PC player models into rigged FC 26 FBX files in Blender 5.2 or 5.3. Process one player or scan a folder for a batch.
 
@@ -65,6 +65,8 @@ Internal names keep the FC 26 format, such as `eyes_mat:head_164835_0_0_mesh_lod
 
 All source meshes use smooth shading. Older heads, eyes, hair, hair LOD and haircaps share the pivot (0, −0.05095, 1.7158) m. A UV mask protects 214 neck vertices and blends 271 transition vertices. **XYZ offset** moves all output meshes together after binding and LOD generation. The skeleton stays in place.
 
+For FIFA 14 and 15, the neck mask first matches UVs on the original 1/65536 grid. If a point is missing, the converter accepts one unique vertex within a radius of 0.0001 UV units. Missing, ambiguous or reused vertices stop conversion for that player. This lookup leaves the original head UVs intact.
+
 Head weights transfer by one-to-one UV matching. Temporary projections separate coincident mouth UVs by ±0.00001. Eye meshes use the Head bone at weight 1. Eye UVChannel0 scales around (0.5, 0.5). The second UV layer is preserved when present and copied from the first otherwise. Hair meshes receive a VColor1 byte color attribute on face corners.
 
 | Hair transfer | CLI argument |
@@ -88,7 +90,7 @@ The last three positional arguments are optional in order. The CLI requires an e
 Use Python 3.13 with `bpy==5.2.5` or `bpy==5.3.1` in a separate environment. Run integration tests in fresh processes. The fixture directory must contain the original 14, 15, 16 and 26 folders. Player test fixtures are excluded from Git.
 
 ```sh
-python -m unittest test_files test_rx3 test_hair
+python -m unittest test_files test_rx3 test_hair test_neck
 python check_fabianski.py /path/to/fixtures
 python check_conversion.py /path/to/fixtures /path/to/new-output
 python check_batch.py /path/to/fixtures RX3_Face_Importer.zip

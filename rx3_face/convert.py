@@ -8,7 +8,8 @@ from .importer import populate, hairlod_file, fc_name
 from . import VERSION
 from .reader import parse
 from .files import export_paths
-from .neck import PIVOT, SCALE, INFLUENCE
+from .neck import PIVOT, SCALE
+from .neck_match import neck_weights
 
 
 def layout(mesh):
@@ -151,10 +152,7 @@ def align_legacy(originals, year):
     shift = -.02787 if year == "14" else 0
     for kind, _, part in originals:
         if kind == "head":
-            keys = [tuple(round(t*65536) for t in uv) for uv in part.channels["t0"]]
-            if not INFLUENCE.keys() <= set(keys):
-                raise ValueError("Unrecognized neck UV layout. Cannot protect the neck.")
-            weights = [INFLUENCE.get(key, 1) for key in keys]
+            weights = neck_weights(part.channels["t0"])
         else:
             weights = [1] * len(part.positions)
         for i, ((x, y, z), weight) in enumerate(zip(part.positions, weights, strict=True)):

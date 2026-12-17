@@ -1,4 +1,4 @@
-# RX3 Frostbite Face Converter v0.7.1
+# RX3 Frostbite Face Converter v0.7.2
 
 Convert FIFA 14, 15 and 16 PC player models into rigged FC 26 FBX files in Blender 5.2 or 5.3. Process one player or scan a folder for a batch.
 
@@ -10,11 +10,13 @@ Convert FIFA 14, 15 and 16 PC player models into rigged FC 26 FBX files in Blend
 2. In Blender, open **Edit → Preferences → Add-ons → Install from Disk**. Select the ZIP and enable **RX3 Frostbite Face Converter**.
 3. In the 3D Viewport, switch to Object Mode and press **N**. Open the **RX3 Frostbite Face Converter** tab.
 
+All controls are in the sidebar. Hover over the info icon next to a section title for help or click it to open the hint.
+
 The add-on uses Blender’s built-in Python and FBX tools. **Default** is enabled for both batch and single-player conversions. It loads the bundled FC 26 base head (`basehead_0_mesh.fbx`) automatically. Clear **Default** to choose your own FC 26 head FBX.
 
 ## Batch conversion
 
-Choose a source folder and click **Scan RX3 folder**. The scanner searches subfolders and groups files by player ID. It accepts both flat folders and extracted game layouts.
+Choose a source folder and click **Scan RX3 Folder**. The scanner searches subfolders and groups files by player ID. It accepts both flat folders and extracted game layouts.
 
 ```text
 sceneassets/
@@ -29,9 +31,9 @@ Choose hair weights and an output directory, then click **Convert selected**. Bl
 
 ### Single player and preview
 
-**Single player…** opens the same conversion dialog as **File → Export → Convert RX3 to FC 26**. It keeps converted meshes in the scene. The optional Hair LOD field can be left blank when the matching file is next to the hair RX3 or in the sibling hairlod directory. Override **Source game** for modified files if detection is incorrect.
+**Single player...** sits directly above **Convert selected** in the sidebar and opens the conversion dialog. It keeps converted meshes in the scene. The optional Hair LOD field can be left blank when the matching file is next to the hair RX3 or in the sibling hairlod directory. Override **Source game** for modified files if detection is incorrect.
 
-**File → Import → RX3 Preview Only** loads the original geometry and UVs without binding, alignment, extra LODs or export.
+**Only Import .rx3**, between **Source models** and **FC 26 reference**, loads the original geometry and UVs without binding, alignment, extra LODs or export.
 
 ## Output
 

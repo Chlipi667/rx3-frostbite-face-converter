@@ -20,4 +20,13 @@ with tempfile.TemporaryDirectory() as folder:
     operator = bpy.ops.rx3.convert_fc26.get_rna_type()
     assert version in operator.name and "hairlod" in operator.properties
     assert "include_lod" in bpy.ops.import_scene.rx3_face.get_rna_type().properties
+    assert rx3_face.bl_info["author"] == "Chliper"
+    for menu in (bpy.types.TOPBAR_MT_file_import, bpy.types.TOPBAR_MT_file_export):
+        callbacks = getattr(menu.draw, "_draw_funcs", ())
+        assert not any(fn.__module__.startswith("rx3_face.") for fn in callbacks)
+    assert bpy.ops.import_scene.rx3_face.get_rna_type().name == "Only Import .rx3"
+    assert bpy.ops.rx3.scan.get_rna_type().description == "Search for the meshes in specified folder(s)"
+    assert bpy.ops.rx3.batch.get_rna_type().description == "Convert all meshes at once"
+    assert operator.description == "Convert one player"
+    assert bpy.types.RX3_PT_converter.bl_region_type == "UI"
     print(bpy.app.version_string, operator.name, "upgrade OK")

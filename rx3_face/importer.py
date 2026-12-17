@@ -3,7 +3,6 @@ from pathlib import Path
 import bpy
 from bpy_extras.io_utils import ImportHelper
 
-from . import VERSION
 from .reader import parse
 
 
@@ -68,8 +67,9 @@ def populate(obj, part):
 
 class IMPORT_SCENE_OT_rx3_face(bpy.types.Operator, ImportHelper):
     bl_idname = "import_scene.rx3_face"
-    bl_label = "Import FIFA RX3"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_label = "Only Import .rx3"
+    bl_description = "Import RX3 geometry and UVs without converting or exporting"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
     filename_ext = ".rx3"
     filter_glob: bpy.props.StringProperty(default="*.rx3", options={"HIDDEN"})
     files: bpy.props.CollectionProperty(type=bpy.types.OperatorFileListElement, options={"HIDDEN"})
@@ -100,15 +100,9 @@ class IMPORT_SCENE_OT_rx3_face(bpy.types.Operator, ImportHelper):
         return {"FINISHED"}
 
 
-def menu(self, context):
-    self.layout.operator(IMPORT_SCENE_OT_rx3_face.bl_idname, text=f"RX3 Preview Only (v{VERSION})")
-
-
 def register():
     bpy.utils.register_class(IMPORT_SCENE_OT_rx3_face)
-    bpy.types.TOPBAR_MT_file_import.append(menu)
 
 
 def unregister():
-    bpy.types.TOPBAR_MT_file_import.remove(menu)
     bpy.utils.unregister_class(IMPORT_SCENE_OT_rx3_face)

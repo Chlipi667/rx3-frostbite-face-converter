@@ -1,5 +1,6 @@
 """Viewport controls and an interruptible, one-player-at-a-time export queue."""
 from pathlib import Path
+from textwrap import wrap
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatVectorProperty,
                        IntProperty, PointerProperty, StringProperty)
@@ -10,13 +11,48 @@ from .reader import parse
 TITLE = "RX3 Frostbite Face Converter"
 
 
+HELP = {
+    "Source models": "Select folder with your .rx3 assets. They will show up on the list.",
+    "FC 26 reference": 'Select FC 26 basehead to be used for conversion. "Default" uses FC 26 basehead provided with the tool.',
+    "Export settings": "Select folder to export. You can also select weights transfer method and XYZ offset.",
+}
+
+
+class RX3_OT_info(bpy.types.Operator):
+    bl_idname = "rx3.section_info"
+    bl_label = "Section help"
+    bl_options = {"INTERNAL"}
+
+    section: StringProperty(options={"SKIP_SAVE"})
+
+    @classmethod
+    def description(cls, context, properties):
+        return HELP.get(properties.section, cls.bl_label)
+
+    def execute(self, context):
+        message = HELP[self.section]
+
+        def draw(popup, context):
+            for line in wrap(message, 44):
+                popup.layout.label(text=line)
+
+        context.window_manager.popup_menu(draw, title=self.section, icon="INFO")
+        return {"FINISHED"}
+
+
+def section_header(layout, title, icon):
+    row = layout.row(align=True)
+    row.label(text=title, icon=icon)
+    row.operator("rx3.section_info", text="", icon="INFO", emboss=False).section = title
+    return row
+
+
 def default_path():
     return str(Path(__file__).with_name("basehead_0_mesh.fbx"))
 
 
 def draw_reference(layout, settings):
-    row = layout.row()
-    row.label(text="FC 26 reference", icon="ARMATURE_DATA")
+    row = section_header(layout, "FC 26 reference", "ARMATURE_DATA")
     row.prop(settings, "use_default")
     if settings.use_default:
         layout.label(text=Path(default_path()).name, icon="FILE_3D")
@@ -65,7 +101,9 @@ class RX3_UL_jobs(bpy.types.UIList):
 
 class RX3_OT_scan(bpy.types.Operator):
     bl_idname = "rx3.scan"
-    bl_label = "Scan RX3 folder"
+    bl_label = "Scan RX3 Folder"
+    bl_description = "Search for the meshes in specified folder(s)"
+    bl_options = {"INTERNAL"}
 
     def execute(self, context):
         s = context.scene.rx3_settings
@@ -114,6 +152,8 @@ def export_job(context, job, reference, output, mode, offset):
 class RX3_OT_batch(bpy.types.Operator):
     bl_idname = "rx3.batch"
     bl_label = "Convert selected"
+    bl_description = "Convert all meshes at once"
+    bl_options = {"INTERNAL"}
     _timer = None
 
     def execute(self, context):
@@ -200,7 +240,7 @@ class RX3_PT_converter(bpy.types.Panel):
         col = layout.column()
         col.enabled = not s.running
         box = col.box()
-        box.label(text="Source models", icon="MESH_DATA")
+        section_header(box, "Source models", "MESH_DATA")
         box.prop(s, "source", text="")
         box.operator("rx3.scan", icon="VIEWZOOM")
         if s.jobs:
@@ -210,13 +250,15 @@ class RX3_PT_converter(bpy.types.Panel):
                 box.label(text=bpy.path.relpath(job.head, start=bpy.path.abspath(s.source)), icon="FILE")
                 if job.detail:
                     box.label(text=job.detail, icon="ERROR")
+        col.operator("import_scene.rx3_face", icon="IMPORT")
         draw_reference(col.box(), s)
         box = col.box()
-        box.label(text="Export settings", icon="EXPORT")
+        section_header(box, "Export settings", "EXPORT")
         box.prop(s, "hair_mode", text="")
         box.prop(s, "model_offset")
         box.label(text="Output directory")
         box.prop(s, "output", text="")
+        col.operator("rx3.convert_fc26", text="Single player...", icon="USER")
         count = sum(j.enabled for j in s.jobs)
         row = col.row()
         row.enabled = bool(s.output and count)
@@ -226,10 +268,9 @@ class RX3_PT_converter(bpy.types.Panel):
             layout.label(text=s.summary)
         if s.running:
             layout.label(text="Esc stops after this player")
-        layout.operator("rx3.convert_fc26", text="Single player…", icon="USER")
 
 
-CLASSES = (RX3Job, RX3Settings, RX3_UL_jobs, RX3_OT_scan, RX3_OT_batch, RX3_PT_converter)
+CLASSES = (RX3_OT_info, RX3Job, RX3Settings, RX3_UL_jobs, RX3_OT_scan, RX3_OT_batch, RX3_PT_converter)
 
 
 def register():

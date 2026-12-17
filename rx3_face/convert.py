@@ -311,7 +311,8 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
 class RX3_OT_convert(bpy.types.Operator):
     bl_idname = "rx3.convert_fc26"
     bl_label = f"Convert RX3 to FC 26 (v{VERSION})"
-    bl_options = {"UNDO"}
+    bl_description = "Convert one player"
+    bl_options = {"UNDO", "INTERNAL"}
 
     head: bpy.props.StringProperty(name="Head RX3", subtype="FILE_PATH")
     hair: bpy.props.StringProperty(name="Hair RX3", subtype="FILE_PATH")
@@ -366,7 +367,3 @@ class RX3_OT_convert(bpy.types.Operator):
         context.view_layer.objects.active = result[0]
         self.report({"INFO"}, f"Exported {len(result)} meshes in 3 timestamped FBX files")
         return {"FINISHED"}
-
-
-def menu(self, context):
-    self.layout.operator(RX3_OT_convert.bl_idname)

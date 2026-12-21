@@ -1,11 +1,12 @@
-"""BC1, BC3 and BC4 texture blocks and DX10 DDS output. Uses Blender's NumPy."""
+"""BC1 through BC4 texture blocks and DX10 DDS output. Uses Blender's NumPy."""
 from struct import pack
 
 import numpy as np
 
 
 # DXGI_FORMAT values. The sRGB flag describes the stored color bytes.
-BC1_UNORM, BC1_SRGB, BC3_UNORM, BC4_UNORM = 71, 72, 77, 80
+BC1_UNORM, BC1_SRGB, BC2_UNORM, BC3_UNORM, BC4_UNORM = 71, 72, 74, 77, 80
+NORMAL_FORMATS = {0: BC1_UNORM, 1: BC2_UNORM, 2: BC3_UNORM}
 FORMATS = {"color": BC1_SRGB, "specmask": BC4_UNORM,
            "coeff": BC1_UNORM, "haircolor": BC3_UNORM}
 
@@ -128,7 +129,12 @@ def _encode(pixels, fmt):
             data = _bc4(chunk[:, :, 0])
         else:
             data = _bc1(chunk[:, :, :3])
-            if fmt == BC3_UNORM:
+            if fmt == BC2_UNORM:
+                # DXT3 stores explicit 4-bit alpha, low nibble first.
+                alpha = (chunk[:, :, 3].astype(np.uint16) + 8) // 17
+                packed = alpha[:, ::2] | (alpha[:, 1::2] << 4)
+                data = np.column_stack((packed.astype(np.uint8), data))
+            elif fmt == BC3_UNORM:
                 data = np.column_stack((_bc4(chunk[:, :, 3]), data))
         result.extend(data.tobytes())
     return bytes(result)
@@ -158,11 +164,17 @@ def _dds(fmt, width, height, levels):
 
 
 def make_dds(role, pixels, source=None):
-    """Keep compatible color blocks verbatim. Complete missing mips down to 1x1."""
-    fmt = FORMATS[role]
+    """Keep compatible blocks verbatim. Complete missing mips down to 1x1."""
     height, width = pixels.shape[:2]
     levels = []
-    if source and (role, source.fmt) in (("color", 0), ("haircolor", 2)):
+    if role == "normal":
+        if source is None:
+            raise ValueError("Normal export requires an existing RX3 raster")
+        # Preserve the original linear format, including X in alpha for DXT5nm.
+        fmt = NORMAL_FORMATS[source.fmt]
+    else:
+        fmt = FORMATS[role]
+    if source and (role == "normal" or (role, source.fmt) in (("color", 0), ("haircolor", 2))):
         levels.extend(source.levels)
     elif source and role in ("color", "coeff"):
         for data in source.levels:
@@ -174,9 +186,9 @@ def make_dds(role, pixels, source=None):
         if len(levels) == max(height, width).bit_length():
             return _dds(fmt, width, height, levels)
         last = len(levels) - 1
-        pixels = decode(2 if role == "haircolor" else 0, max(1, width >> last),
+        pixels = decode(source.fmt if role in ("haircolor", "normal") else 0, max(1, width >> last),
                         max(1, height >> last), levels[-1])
-        if role != "haircolor":
+        if role in ("color", "coeff"):
             pixels = pixels[:, :, :3]
     else:
         if role == "specmask":

@@ -66,16 +66,16 @@ def _sample(pixels):
 def _face_role(name, pixels, single):
     r, g, b = _sample(pixels)
     # A FIFA 14 bump/normal can occupy the same slot as head_sk in later games.
-    if re.search(r"bump|normal|(?:^|_)(?:nm|nrm)(?:_|$)", name):
-        return None
+    if re.search(r"bump|normal|(?:^|_)(?:bm|nm|nrm)(?:_|$)", name):
+        return "normal"
     if b.mean() > 185:
         # Tangent-space normals decode to unit vectors. Packed skin masks can
         # also have a bright blue plane, but their RGB vectors vary in length.
         norm2 = (r/127.5 - 1)**2 + (g/127.5 - 1)**2 + (b/127.5 - 1)**2
         if np.mean(abs(norm2 - 1) < .12) > .75:
-            return None
+            return "normal"
     if (r.mean() > 248 or r.mean() < 7) and b.mean() < 7 and abs(g.mean()-128) < 30:
-        return None  # DXT5 normal with X in alpha and Y in green
+        return "normal"  # DXT5 normal with X in alpha and Y in green
     if single and re.search(r"color|diffuse|(?:^|_)cm(?:_|$)", name):
         return "color"
     # FIFA 16 packs additional information in blue. R and G still agree.
@@ -91,23 +91,31 @@ def _face_maps(rasters):
     for raster in rasters:
         pixels = raster.pixels()
         role = _face_role(raster.name, pixels, len(rasters) == 1)
-        if role is None:
-            continue
         if role in selected:
             raise ValueError(f"Ambiguous face {role} maps")
         selected[role] = (raster, pixels)
-    if "color" not in selected:
+    outputs = {}
+    if "normal" in selected:
+        normal, pixels = selected["normal"]
+        outputs["normal"] = make_dds("normal", pixels, normal)
+    if "color" in selected:
+        source, color = selected["color"]
+        outputs["color"] = make_dds("color", color, source)
+    elif "normal" not in selected:
         raise ValueError("Missing face color map")
-    source, color = selected["color"]
     if "specmask" in selected:
         # BC4 stores one scalar. Use R for both the grayscale and packed layouts.
         mask = selected["specmask"][1][:, :, 0]
         origin = "RX3 specmask"
-    else:
+    elif "color" in selected:
         mask = generate_specmask(color)
         origin = "Generated specmask"
-    return {"color": make_dds("color", color, source),
-            "specmask": make_dds("specmask", mask)}, origin
+    else:
+        return outputs, "RX3 normal only"
+    outputs["specmask"] = make_dds("specmask", mask)
+    if "normal" in outputs:
+        origin += " / RX3 normal"
+    return outputs, origin
 
 
 def _coeff_score(raster, pixels):

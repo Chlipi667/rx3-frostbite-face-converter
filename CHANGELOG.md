@@ -2,6 +2,15 @@
 
 Each release lists changes since the previous tag. Empty categories are omitted. The first two versions were reconstructed from development history.
 
+## v0.10.1
+
+### Added
+- Tests for optional DXT1, DXT3 and DXT5 normals, including unnamed packed normals. The upgrade check now compares the active add-on version with the installed ZIP.
+
+### Fixed
+- Existing face bump and normal maps now export as `normal_ID_timestamp.dds` alongside the other maps. The converter keeps the source compression, alpha and supplied mip levels. It generates no normal when the source has none.
+- Normal export leaves both existing and generated specmasks unchanged.
+
 ## v0.10.0
 
 ### Added

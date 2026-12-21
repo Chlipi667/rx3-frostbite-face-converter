@@ -1,4 +1,4 @@
-# RX3 Frostbite Face Converter v0.10.0
+# RX3 Frostbite Face Converter v0.10.1
 
 Convert FIFA 14, 15 and 16 PC player models and textures into rigged FC 26 FBX files and DDS maps in Blender 5.2 or 5.3. Process one player or scan a folder for a batch.
 
@@ -63,16 +63,19 @@ Internal names keep the FC 26 format, such as `eyes_mat:head_164835_0_0_mesh_lod
 
 ### DDS textures
 
-The converter looks for the player's face and hair texture RX3 files next to the models and in the local game folders. It prefers matching IDs and the dedicated `faces` and `hair` folders. Missing texture files leave the corresponding DDS pair out of the export. If a mod uses unusual filenames, select **Single player...** and set **Face textures RX3** or **Hair textures RX3** explicitly. These fields take RX3 containers.
+The converter looks for the player's face and hair texture RX3 files next to the models and in the local game folders. It prefers matching IDs and the dedicated `faces` and `hair` folders. Missing texture files leave the corresponding DDS maps out of the export. If a mod uses unusual filenames, select **Single player...** and set **Face textures RX3** or **Hair textures RX3** explicitly. These fields take RX3 containers.
 
 | Example filename | DXGI format | Source |
 | --- | --- | --- |
 | `color_164835_1612202609173000.dds` | BC1_UNORM_SRGB (72) | Face color, usually `head_cm` |
 | `specmask_164835_1612202609173000.dds` | BC4_UNORM (80) | Red channel of `head_sk`, or estimated from face color |
+| `normal_164835_1612202609173000.dds` | BC1, BC2 or BC3 UNORM (71, 74 or 77) | Existing face bump or normal map only |
 | `coeff_164835_1612202609173000.dds` | BC1_UNORM (71) | Hair coefficients with RGB mapped to (R, B, 255 − G) |
 | `haircolor_164835_1612202609173000.dds` | BC3_UNORM (77) | Hair color with alpha, usually `hair_cm` |
 
-The reader checks the image channels as well as internal names to recognize reordered or renamed mod maps. A FIFA 14 bump or normal map is skipped. Face and hair containers are processed independently. Ambiguous maps or corrupt data stop the affected player. You can still export the meshes by clearing **Export DDS textures**.
+The reader checks the image channels as well as internal names to recognize reordered or renamed mod maps. Face and hair containers are processed independently. Ambiguous maps or corrupt data stop the affected player. You can still export the meshes by clearing **Export DDS textures**.
+
+An existing face normal map, including a FIFA 14 bump, exports separately as `normal`. The converter preserves the original DXT1, DXT3 or DXT5 blocks as linear BC1, BC2 or BC3, including any packed alpha data. It never generates a missing normal. Specmask generation still uses face color only.
 
 Select a finished row to see whether its mask came from RX3 or was generated. FIFA 15 and 16 masks use the red channel because the target BC4 texture stores one scalar. Blue can carry different data in FIFA 16. For a missing mask, the converter samples skin tones on the shared FIFA UV layout, suppresses hair and beard regions and compensates for baked shadows on the lips and eyelids. This approximation produces a mask up to 512 × 512. Check unusual UV layouts, facial hair and painted highlights in game.
 

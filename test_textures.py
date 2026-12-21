@@ -74,14 +74,55 @@ class TextureTests(unittest.TestCase):
                 self.assertEqual(unpack_from("<I", dds, 28)[0], 3)
                 self.assertEqual(len(dds), 148 + 3 * (16 if fmt == 77 else 8))
 
-    def test_bump_is_never_the_mask(self):
+    def test_optional_normal_is_independent_of_generated_mask(self):
         path = self.root / "face.rx3"
         path.write_bytes(container(("head_cm", 0, SKIN)))
         expected, note = convert_textures(path)
+        self.assertEqual(set(expected), {"color", "specmask"})
         self.assertIn("Generated", note)
         for name, block in [("modded", NORMAL), ("head_bump", MASK), ("normal", NORMAL)]:
             path.write_bytes(container((name, 0, block), ("face", 0, SKIN)))
-            self.assertEqual(convert_textures(path)[0], expected)
+            maps, note = convert_textures(path)
+            self.assertIn("RX3 normal", note)
+            self.assertEqual(maps.pop("normal")[148:156], block)
+            self.assertEqual(maps, expected)
+
+    def test_normal_preserves_format_alpha_and_existing_mask(self):
+        path = self.root / "face.rx3"
+        path.write_bytes(container(("head_cm", 0, SKIN), ("head_sk", 0, MASK)))
+        expected, _ = convert_textures(path)
+        for fmt, dxgi, block in [(0, 71, NORMAL), (1, 74, b"\x77"*8 + NORMAL),
+                                 (2, 77, bytes([119, 51, 0, 0, 0, 0, 0, 0]) + NORMAL)]:
+            with self.subTest(fmt=fmt):
+                path.write_bytes(chunkzip(container(("head_sk", 0, MASK), ("head_nm", fmt, block),
+                                                    ("head_cm", 0, SKIN))))
+                maps, note = convert_textures(path)
+                self.assertIn("RX3 specmask", note)
+                normal = maps.pop("normal")
+                self.assertEqual(maps, expected)
+                self.assertEqual(unpack_from("<I", normal, 128)[0], dxgi)
+                self.assertEqual(unpack_from("<I", normal, 28)[0], 3)
+                self.assertEqual(len(normal), 148 + 3*len(block))
+                self.assertEqual(normal[148:148+len(block)], block)
+                if fmt:
+                    self.assertEqual(decode(fmt, 1, 1, normal[-16:])[0, 0, 3], 119)
+
+    def test_unnamed_packed_normal_only(self):
+        path = self.root / "face.rx3"
+        packed = bytes(range(8)) + pack("<HHI", 0xfc00, 0xfc00, 0)
+        path.write_bytes(container(("", 2, packed), names=False))
+        maps, _ = convert_textures(path)
+        self.assertEqual(set(maps), {"normal"})
+        self.assertEqual(maps["normal"][148:164], packed)
+
+    def test_normal_keeps_supplied_mips(self):
+        source, = parse_textures(container(("head_nm", 0, NORMAL)))
+        # Distinct lower levels reveal any unwanted mip regeneration.
+        source.levels.extend([MASK, SKIN])
+        dds = make_dds("normal", source.pixels(), source)
+        self.assertEqual(dds[148:], NORMAL + MASK + SKIN)
+
+    def test_generated_mask(self):
         color = np.full((512, 512, 3), [160, 125, 97], dtype=np.uint8)
         color[:60] = [32, 24, 19]
         mask = generate_specmask(color)

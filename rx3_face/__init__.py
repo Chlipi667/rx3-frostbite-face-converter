@@ -1,8 +1,8 @@
 bl_info = {
     "name": "RX3 Frostbite Face Converter",
     "author": "Chliper",
-    "description": "Convert FIFA RX3 player models and textures to FC 26 FBX and DDS files",
-    "version": (0, 10, 0),
+    "description": "Convert FIFA RX3 models and textures, including optional face normals, to FC 26 FBX and DDS files",
+    "version": (0, 10, 1),
     "blender": (5, 2, 0),
     "location": "3D Viewport > Sidebar > RX3 Frostbite Face Converter",
     "category": "Import-Export",

@@ -1,4 +1,5 @@
 """Install two ZIP versions in one isolated Blender session and check active operators."""
+import ast
 import os
 from pathlib import Path
 import sys
@@ -7,6 +8,7 @@ from zipfile import ZipFile
 
 with tempfile.TemporaryDirectory() as folder:
     os.environ["BLENDER_USER_SCRIPTS"] = folder
+    os.environ["BLENDER_USER_CONFIG"] = str(Path(folder) / "config")
     # Avoid importing the repository checkout instead of the installed package.
     sys.path = [p for p in sys.path if Path(p).resolve() != Path(__file__).parent.resolve()]
     import bpy
@@ -15,6 +17,12 @@ with tempfile.TemporaryDirectory() as folder:
     for path in (old, new):
         with ZipFile(path) as archive:
             name, = {item.split("/")[0] for item in archive.namelist() if item.endswith("/__init__.py")}
+            if path == new:
+                # Cached metadata and operators can agree while both are stale.
+                source = ast.parse(archive.read(f"{name}/__init__.py"))
+                info = next(node.value for node in source.body if isinstance(node, ast.Assign)
+                            and any(isinstance(t, ast.Name) and t.id == "bl_info" for t in node.targets))
+                expected_version = ast.literal_eval(info)["version"]
         if previous and previous != name:
             assert bpy.ops.preferences.addon_disable(module=previous) == {"FINISHED"}
         assert bpy.ops.preferences.addon_install(filepath=str(Path(path).resolve()),
@@ -24,7 +32,8 @@ with tempfile.TemporaryDirectory() as folder:
     assert name == "rx3_frostbite_face_converter"
     rx3_face = sys.modules[name]
     assert Path(rx3_face.__file__).is_relative_to(folder)
-    version = ".".join(map(str, rx3_face.bl_info["version"]))
+    assert rx3_face.bl_info["version"] == expected_version
+    version = ".".join(map(str, expected_version))
     operator = bpy.ops.rx3.convert_fc26.get_rna_type()
     assert version in operator.name and "hairlod" in operator.properties
     assert "include_lod" in bpy.ops.import_scene.rx3_face.get_rna_type().properties

@@ -34,15 +34,25 @@ class Files(unittest.TestCase):
     def test_collision(self):
         with patch("rx3_face.files.datetime") as clock:
             clock.now.return_value = datetime(2026, 12, 16, 9, 17, 30)
-            old = self.root/"hair_164835_1612202609173000.fbx"
+            folder = self.root / "164835"
+            folder.mkdir()
+            old = folder/"hair_164835_1612202609173000.fbx"
             old.write_bytes(b"existing")
             with export_paths(self.root, "164835") as paths:
-                self.assertEqual(paths["head"].name, "head_164835_1612202609173001.fbx")
+                self.assertEqual(paths["head"], folder/"head_164835_1612202609173001.fbx")
             self.assertEqual(old.read_bytes(), b"existing")
             with self.assertRaises(RuntimeError):
                 with export_paths(self.root, "164835"):
                     raise RuntimeError("interrupted")
-            self.assertEqual(len(list(self.root.iterdir())), 4)
+            self.assertEqual(len(list(folder.iterdir())), 4)
+
+    def test_player_folders(self):
+        for player in ("12", "00123"):
+            with export_paths(self.root, player) as paths:
+                self.assertEqual(set(paths.values()), set((self.root / player).iterdir()))
+        with self.assertRaises(ValueError):
+            with export_paths(self.root, "../invalid"):
+                self.fail("Invalid player ID accepted")
 
 
 if __name__ == "__main__":

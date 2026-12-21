@@ -2,6 +2,24 @@
 
 Each release lists changes since the previous tag. Empty categories are omitted. The first two versions were reconstructed from development history.
 
+## v0.9.0
+
+### Added
+- Local UV matching for edited head patches using neighboring vertices. The same mapping guides neck protection without rewriting the source UVs.
+- Regression tests for hair buffer order, duplicate triangles, displaced UVs, per-player folders and upgrades from both previous packages.
+
+### Changed
+- All three FBX files now go into an ID subfolder. Multiple variants keep their distinct timestamps in the same folder.
+- The single `RX3_Face_Importer.zip` installer uses the former Recovery module name. Disable the old standard add-on before upgrading.
+
+### Fixed
+- Import and conversion now recognize reversed hair and haircap buffers in named RX3 files.
+- Repeated hair triangles no longer block Blender validation. Opposite-facing triangles retain their own vertices and UVs.
+- Coincident split head vertices can share a unique reference weight assignment while retaining both vertices.
+
+### Removed
+- The separate `RX3_Face_Recovery.zip` download.
+
 ## v0.8.0
 
 ### Fixed

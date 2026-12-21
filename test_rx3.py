@@ -1,10 +1,10 @@
 from pathlib import Path
-from struct import pack
+from struct import pack, unpack_from
 from tempfile import TemporaryDirectory
 import unittest
 
 import rx3_face
-from rx3_face.reader import parse
+from rx3_face.reader import NAMES, Part, _repair_hair_faces, parse
 
 
 def sample(bad_index=False, half=False, strip=False):
@@ -26,6 +26,33 @@ def sample(bad_index=False, half=False, strip=False):
 
 
 class TestRX3(unittest.TestCase):
+    def test_hair_buffers(self):
+        # Two distinct mesh buffers, with the cap first in the RX3 name table.
+        data = sample()
+        names = b"geo_haircap_lashShape.VertexBuffer.0\0geo_hairShape.VertexBuffer.0\0"
+        body = data[64:] + data[64:].replace(pack("<3f", 0, 100, 200), pack("<3f", 0, 100, 300))
+        table = b""
+        for start in (128, 128 + len(data) - 64):
+            for pos in (16, 32, 48):
+                kind, offset, length = unpack_from("<3I", data, pos)
+                table += pack("<4I", kind, start+offset-64, length, 0)
+        table += pack("<4I", NAMES, 128+len(body), 16+len(names), 0)
+        body += bytes(16) + names
+        data = pack("<4s3I", b"RX3l", 4, 128+len(body), 7) + table + body
+        cap, strand = parse(data)
+        self.assertNotEqual(cap.positions, strand.positions)
+        self.assertEqual(parse(data, hair=True), [strand, cap])
+        self.assertEqual(parse(data.replace(b"geo_", b"xyz_"), hair=True), [cap, strand])
+
+    def test_repeated_hair_faces(self):
+        part = Part([(0,0,0), (1,0,0), (0,1,0)],
+                    [(0,1,2), (1,2,0), (0,2,1), (2,1,0)],
+                    {"t0": [(0,0), (1,0), (0,1)], "t1": [(1,1), (0,1), (1,0)]})
+        _repair_hair_faces(part)
+        self.assertEqual(part.faces, [(0,1,2), (3,4,5)])
+        for values in (part.positions, *part.channels.values()):
+            self.assertEqual(values[3:], [values[0], values[2], values[1]])
+
     def test_strip(self):
         part, = parse(sample(half=True, strip=True), True)
         self.assertEqual(part.positions[2], (0,-2,1))

@@ -39,6 +39,10 @@ def discover(root):
 
 @contextmanager
 def export_paths(folder, player):
+    if not player.isdigit():
+        raise ValueError("Expected a numeric player ID")
+    folder = Path(folder) / player
+    folder.mkdir(exist_ok=True, parents=True)
     stamp = datetime.now()
     while True:
         suffix = stamp.strftime("%d%m%Y%H%M%S%f")[:16]

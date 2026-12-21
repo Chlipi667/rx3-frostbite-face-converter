@@ -6,21 +6,22 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
-NORMAL = "rx3_face"
-RECOVERY = "rx3_frostbite_face_converter"
+LEGACY = "rx3_face"
+MODULE = "rx3_frostbite_face_converter"
 
 
-def run(mode, name):
+def run(mode):
+    name = MODULE
     import bpy
     import addon_utils
     import importlib
     scripts = Path(os.environ["BLENDER_USER_SCRIPTS"])
     if mode == "broken":
-        (scripts / "addons" / NORMAL).mkdir(parents=True)
+        (scripts / "addons" / LEGACY).mkdir(parents=True)
         bpy.utils.refresh_script_paths()
-        assert importlib.import_module(NORMAL).__file__ is None
+        assert importlib.import_module(LEGACY).__file__ is None
     if mode != "restart":
-        archive = "RX3_Face_Recovery.zip" if name == RECOVERY else "RX3_Face_Importer.zip"
+        archive = "RX3_Face_Importer.zip"
         status = bpy.ops.preferences.addon_install(filepath=str(ROOT / archive),
                                                    overwrite=True, enable_on_install=True)
         assert status == {"FINISHED"}
@@ -42,9 +43,9 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         run(*sys.argv[1:])
     else:
-        for mode, name in (("install", NORMAL), ("broken", RECOVERY)):
+        for mode in ("install", "broken"):
             with tempfile.TemporaryDirectory() as temp:
                 env = dict(os.environ, BLENDER_USER_SCRIPTS=temp, BLENDER_USER_CONFIG=temp+"/config")
                 for step in (mode, "restart"):
-                    subprocess.run([sys.executable, "-P", str(ROOT / "check_restart.py"), step, name],
+                    subprocess.run([sys.executable, "-P", str(ROOT / "check_restart.py"), step],
                                    env=env, cwd=temp, check=True)

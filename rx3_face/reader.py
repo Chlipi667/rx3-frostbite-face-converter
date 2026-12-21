@@ -1,9 +1,12 @@
 """PC RX3 geometry, based on the layout in FIFA 3D Importer/Exporter 0.70a."""
 from dataclasses import dataclass
 from math import isfinite
+import re
 from struct import Struct, unpack_from
 
 DESCRIPTION, VERTICES, INDICES = 3263271920, 5798561, 5798132
+NAMES = 1285267122
+HAIR_BUFFER = re.compile(rb"geo_(haircap|hair)(?:_lash)?shape\.vertexbuffer\.\d+", re.I)
 FORMATS = {"3f32": "3f", "4f16": "4e", "2f32": "2f", "2f16": "2e"}
 
 
@@ -65,7 +68,30 @@ def _faces(section, count, strip):
     return faces
 
 
-def parse(data, strip=False):
+def _repair_hair_faces(part):
+    """Drop repeated triangles, keeping intentional back faces on separate vertices."""
+    seen = set()
+    back = {}
+    faces = []
+    for face in part.faces:
+        # Cyclic permutations have the same winding.
+        a, b, c = min(face, face[1:] + face[:1], face[2:] + face[:2])
+        if (a, b, c) in seen:
+            continue
+        if (a, c, b) in seen:
+            for i in face:
+                if i not in back:
+                    back[i] = len(part.positions)
+                    part.positions.append(part.positions[i])
+                    for values in part.channels.values():
+                        values.append(values[i])
+            face = tuple(back[i] for i in face)
+        seen.add((a, b, c))
+        faces.append(face)
+    part.faces = faces
+
+
+def parse(data, strip=False, *, hair=False):
     if data[:8] == b"chunkzip":
         raise ValueError("Compressed chunkzip RX3 is not supported yet")
     if len(data) < 16 or data[:4] != b"RX3l":
@@ -75,8 +101,11 @@ def parse(data, strip=False):
     if not start <= total <= len(data):
         raise ValueError("Invalid RX3 section table")
     sections = {DESCRIPTION: [], VERTICES: [], INDICES: []}
+    roles = []
     for pos in range(16, start, 16):
         kind, offset, length = unpack_from("<III", data, pos)
+        if hair and kind == NAMES and start <= offset and offset + length <= total:
+            roles.extend(HAIR_BUFFER.findall(data[offset+16:offset+length].lower()))
         if kind in sections:
             if offset < start or length < 16 or offset+length > total:
                 raise ValueError("Invalid RX3 geometry section")
@@ -88,4 +117,10 @@ def parse(data, strip=False):
         channels, bone_format = _channels(desc, verts)
         positions = [(x/100, -z/100, y/100) for x, y, z, *_ in channels.pop("p0")]
         parts.append(Part(positions, _faces(indices, len(positions), strip), channels, bone_format))
+    if hair:
+        # Retain the legacy order for unnamed buffers and the one-part cap case.
+        if len(parts) == 2 and roles == [b"haircap", b"hair"]:
+            parts.reverse()
+        for part in parts:
+            _repair_hair_faces(part)
     return parts

@@ -25,14 +25,15 @@ with tempfile.TemporaryDirectory() as temp:
     assert all(j.status == "Done" for j in s.jobs), [(j.name,j.detail) for j in s.jobs]
     assert set(bpy.data.objects) == original
     assert (out/"head.fbx").read_bytes() == b"old"
-    assert len(list(out.glob("*_*.fbx"))) == 9
-    for head in out.glob("head_*.fbx"):
+    player = out / "164835"
+    assert len(list(player.glob("*_*.fbx"))) == 9
+    for head in player.glob("head_*.fbx"):
         assert len(head.stem.split("_")[-1]) == 16
         for kind in ("hair", "haircap"):
-            assert (out/head.name.replace("head",kind)).stat().st_size > 0
+            assert (player/head.name.replace("head",kind)).stat().st_size > 0
     print(bpy.app.version_string, s.summary)
     single = out / "single"
     job = s.jobs[0]
     assert bpy.ops.rx3.convert_fc26(head=job.head, hair=job.hair, hairlod=job.hairlod,
                                     output=str(single)) == {"FINISHED"}
-    assert len(list(single.glob("*.fbx"))) == 3
+    assert len(list((single / "164835").glob("*.fbx"))) == 3

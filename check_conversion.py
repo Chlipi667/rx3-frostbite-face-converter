@@ -114,6 +114,7 @@ def check(year, bald=False, shift=None):
                 "hair": [("hairlod", 0, low)] if bald else
                         [("hair", 0, strands), ("hairlod", 1, low)],
                 "haircap": [("haircap", 0, cap)]}
+    folder = folder / "164835"
     head_file, = folder.glob("head_164835_*.fbx")
     suffix = head_file.stem.split("_")[-1]
     assert len(suffix) == 16 and suffix.isdigit()
@@ -130,7 +131,7 @@ def check(year, bald=False, shift=None):
             positions[name] = [tuple(obj.matrix_world @ v.co) for v in obj.data.vertices]
             if not shift:
                 verify(obj, kind, part, year)
-    print("Verified", folder.name, bpy.app.version_string)
+    print("Verified", folder.parent.name, bpy.app.version_string)
     return positions
 
 

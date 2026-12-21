@@ -10,6 +10,7 @@ from .reader import parse
 from .files import export_paths
 from .neck import PIVOT, SCALE
 from .neck_match import neck_weights
+from .uv_match import complete_matches
 
 
 def layout(mesh):
@@ -36,7 +37,15 @@ def layout(mesh):
 def separate(source, reference):
     a, na, pairs = layout(source)
     b, nb, targets = layout(reference)
-    if pairs.keys() != targets.keys() or len(a) != len(b):
+    # Some RX3 exporters split one corner into coincident vertices. Preserve
+    # both and let them share weights only when the reference has a single UV.
+    extra = 0
+    for p in pairs.keys() - targets.keys():
+        ids = pairs.pop(p)
+        if p not in b or len({tuple(source.vertices[i].co) for i in ids}) != 1:
+            raise ValueError(f"Unexpected overlapping head UV at {p}")
+        extra += len(ids) - 1
+    if pairs.keys() != targets.keys() or len(a) != len(b) + extra:
         raise ValueError("Incompatible head UV layouts")
     for p, ids in pairs.items():
         i, j = ids
@@ -70,17 +79,12 @@ def project(obj, uv):
     return work, [v.co.copy() for v in key.data]
 
 
-def nearest(points, queries, strict=False):
+def nearest(points, queries):
     tree = KDTree(len(points))
     for i, point in enumerate(points):
         tree.insert(point, i)
     tree.balance()
-    hits = [tree.find(q) for q in queries]
-    indices = [i for _, i, _ in hits]
-    if strict:
-        if len(set(indices)) != len(points) or max(d for _, _, d in hits) > 0.0005:
-            raise ValueError(f"UV correspondence failed: {len(set(indices))} unique matches")
-    return indices
+    return [tree.find(q)[1] for q in queries]
 
 
 def transfer(src, dest, indices):
@@ -98,9 +102,20 @@ def bind(head, ref):
     src, queries = project(head, a)
     target, points = project(ref, b)
     try:
-        transfer(target, src, nearest(points, queries, strict=True))
+        indices = nearest(points, queries)
+        anchors = {i: j for i, j in enumerate(indices) if (queries[i] - points[j]).length <= .0005}
+        neck_uvs = None
+        if len(anchors) < len(a):
+            indices = complete_matches(a, b, (e.vertices for e in head.data.edges),
+                                       (e.vertices for e in ref.data.edges), anchors)
+            # The neck mask uses RX3 V coordinates. This lookup is temporary.
+            neck_uvs = [(b[j][0], 1 - b[j][1]) for j in indices]
+        if len(set(indices)) != len(b):
+            raise ValueError(f"UV correspondence failed: {len(set(indices))} unique matches")
+        transfer(target, src, indices)
         # The duplicate has identical topology and vertex indices.
         transfer(src, head, range(len(head.data.vertices)))
+        return neck_uvs
     finally:
         for obj in (src, target):
             mesh = obj.data
@@ -146,19 +161,20 @@ def source_year(head, eyes):
     raise ValueError("Cannot detect FIFA edition. Select Source game manually.")
 
 
-def align_legacy(originals, year):
+def align_legacy(originals, objects, year, neck_uvs):
     if year == "16":
         return
     shift = -.02787 if year == "14" else 0
-    for kind, _, part in originals:
+    for (kind, _, part), obj in zip(originals, objects, strict=True):
         if kind == "head":
-            weights = neck_weights(part.channels["t0"])
+            weights = neck_weights(neck_uvs if neck_uvs is not None else part.channels["t0"])
         else:
             weights = [1] * len(part.positions)
         for i, ((x, y, z), weight) in enumerate(zip(part.positions, weights, strict=True)):
             translated = (x, y+shift, z)
-            part.positions[i] = tuple(v + weight*(SCALE-1)*(v-center)
-                                      for v, center in zip(translated, PIVOT))
+            obj.data.vertices[i].co = tuple(v + weight*(SCALE-1)*(v-center)
+                                            for v, center in zip(translated, PIVOT))
+        obj.data.update()
 
 
 def prepare_eyes(mesh, year):
@@ -204,7 +220,6 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
     if hair_mode not in {item[0] for item in HAIR_MODES}:
         raise ValueError(f"Unknown hair transfer mode: {hair_mode}")
     output = Path(output)
-    output.mkdir(exist_ok=True, parents=True)
     groups = {"head": [], "hair": [], "haircap": []}
     head_path, hair_path = Path(head_path), Path(hair_path)
     tokens = head_path.stem.split("_")
@@ -212,10 +227,10 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
         raise ValueError("Expected head_ID_0.rx3")
     player = tokens[1]
     head_part, eyes = parse(head_path.read_bytes())
-    hair = parse(hair_path.read_bytes())
+    hair = parse(hair_path.read_bytes(), hair=True)
     if len(hair) not in (1, 2):
         raise ValueError("Expected haircap with optional hair in hair RX3")
-    lod, = parse(hairlod_file(hair_path, hairlod_path).read_bytes())
+    lod, = parse(hairlod_file(hair_path, hairlod_path).read_bytes(), hair=True)
     before = set(bpy.data.objects)
     bpy.ops.wm.fbx_import(filepath=str(reference))
     imported = set(bpy.data.objects)-before
@@ -238,7 +253,6 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
     originals.extend([("hairlod", len(hair)-1, lod), ("haircap", 0, hair[-1])])
     if year == "AUTO":
         year = source_year(head_part, eyes)
-    align_legacy(originals, year)
     names = {}
     for kind, level, part in originals:
         name = fc_name(player, kind, level)
@@ -248,14 +262,14 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
         names[obj] = name
 
     head = next(iter(names))
+    neck_uvs = bind(head, ref)
+    align_legacy(originals, names, year, neck_uvs)
     for (kind, level, _), obj in zip(originals, list(names), strict=True):
         file = {"eyes": "head", "hairlod": "hair"}.get(kind, kind)
-        if kind == "head":
-            bind(head, ref)
-        elif kind == "eyes":
+        if kind == "eyes":
             prepare_eyes(obj.data, year)
             obj.vertex_groups.new(name="Head").add(list(range(len(obj.data.vertices))), 1, "REPLACE")
-        else:
+        elif kind != "head":
             transfer_hair(head, obj, hair_mode)
             obj.data.color_attributes.new(name="VColor1", type="BYTE_COLOR", domain="CORNER")
         layers = obj.data.uv_layers

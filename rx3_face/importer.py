@@ -30,7 +30,9 @@ def raw_parts(paths, strip, include_lod):
                     sources[hairlod_file(path, None)] = None
                 except FileNotFoundError:
                     pass  # Raw inspection is also available for standalone files.
-    parsed = {path: parse(path.read_bytes(), strip) for path in sources}
+    parsed = {path: parse(path.read_bytes(), strip,
+                          hair=path.stem.lower().split("_")[0] in {"hair", "hairlod", "haircap"})
+              for path in sources}
     for path, parts in parsed.items():
         fields = path.stem.lower().split("_")
         kind = fields[0]

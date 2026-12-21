@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert bpy.ops.preferences.addon_install(filepath=str(package), enable_on_install=True) == {"FINISHED"}
     s = bpy.context.scene.rx3_settings
     assert not s.reference
-    assert s.use_default and s.hair_mode == "POLYINTERP_NEAREST"
+    assert s.use_default and s.export_dds and s.hair_mode == "POLYINTERP_NEAREST"
     s.source = str(root)
     out = Path(temp)/"output"
     out.mkdir()
@@ -26,14 +26,32 @@ with tempfile.TemporaryDirectory() as temp:
     assert set(bpy.data.objects) == original
     assert (out/"head.fbx").read_bytes() == b"old"
     player = out / "164835"
+    with_textures = any(root.rglob("face_*_textures.rx3"))
+    assert len(list(player.glob("*.dds"))) == (12 if with_textures else 0)
     assert len(list(player.glob("*_*.fbx"))) == 9
     for head in player.glob("head_*.fbx"):
         assert len(head.stem.split("_")[-1]) == 16
         for kind in ("hair", "haircap"):
             assert (player/head.name.replace("head",kind)).stat().st_size > 0
+        if with_textures:
+            for kind in ("color", "specmask", "haircolor", "coeff"):
+                dds = head.with_name(head.name.replace("head", kind)).with_suffix(".dds")
+                image = bpy.data.images.load(str(dds))
+                assert min(image.size) >= 256
+                bpy.data.images.remove(image)
+    if with_textures:
+        assert all(("Generated specmask" if j.year == "14" else "RX3 specmask") in j.detail
+                   for j in s.jobs)
     print(bpy.app.version_string, s.summary)
     single = out / "single"
     job = s.jobs[0]
     assert bpy.ops.rx3.convert_fc26(head=job.head, hair=job.hair, hairlod=job.hairlod,
                                     output=str(single)) == {"FINISHED"}
     assert len(list((single / "164835").glob("*.fbx"))) == 3
+    assert len(list((single / "164835").glob("*.dds"))) == (4 if with_textures else 0)
+    if with_textures:
+        fbx_only = out / "fbx_only"
+        assert bpy.ops.rx3.convert_fc26(head=job.head, hair=job.hair, hairlod=job.hairlod,
+                                       output=str(fbx_only), export_dds=False) == {"FINISHED"}
+        assert len(list((fbx_only / "164835").glob("*.fbx"))) == 3
+        assert not list(fbx_only.rglob("*.dds"))

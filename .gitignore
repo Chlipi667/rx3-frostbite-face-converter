@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 
 *.fbx
+*.dds
 *.rx3
 *.blend*
 *.rar

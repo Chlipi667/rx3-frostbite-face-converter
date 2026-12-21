@@ -2,6 +2,19 @@
 
 Each release lists changes since the previous tag. Empty categories are omitted. The first two versions were reconstructed from development history.
 
+## v0.10.0
+
+### Added
+- Face and hair texture export for PC RX3l and chunkzip v2 containers. The four DDS outputs use DX10 headers, full mip chains and the FC 26 formats listed in the [README](README.md#dds-textures).
+- Recognition of renamed and reordered texture maps using their channels. Existing FIFA 15 and 16 skin masks use red for BC4. Missing masks are estimated from face color. Bump and normal maps are skipped.
+- Hair coefficient conversion to (R, B, 255 − G) and preservation of hair color alpha.
+- An **Export DDS textures** checkbox, explicit RX3 texture fields for single-player conversions and equivalent CLI options.
+- Tests for compressed and modded RX3 containers, BC block conversion, DDS formats, generated masks and file collisions.
+
+### Changed
+- Matching textures export by default alongside the three FBX files. A player's FBX and DDS files share one timestamp and ID folder. Existing mesh-only sets remain supported.
+- The batch detail line reports the number of DDS files and the source of the specmask.
+
 ## v0.9.0
 
 ### Added

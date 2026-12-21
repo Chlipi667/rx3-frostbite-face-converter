@@ -78,6 +78,8 @@ def invalidate(settings, context):
 class RX3Settings(bpy.types.PropertyGroup):
     source: StringProperty(name="Source folder", subtype="DIR_PATH", update=invalidate)
     output: StringProperty(name="Output directory", subtype="DIR_PATH")
+    export_dds: BoolProperty(name="Export DDS textures", default=True,
+                            description="Include matching face and hair textures. Generate missing specmasks from face color")
     use_default: BoolProperty(name="Default", default=True)
     reference: StringProperty(name="FC 26 head", subtype="FILE_PATH")
     hair_mode: EnumProperty(name="Hair weights", items=HAIR_MODES, default="POLYINTERP_NEAREST")
@@ -132,14 +134,17 @@ class RX3_OT_scan(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def export_job(context, job, reference, output, mode, offset):
+def export_job(context, job, reference, output, mode, offset, export_dds):
     # Only remove data created by this synchronous conversion.
     pools = (bpy.data.objects, bpy.data.meshes, bpy.data.armatures, bpy.data.actions,
              bpy.data.materials, bpy.data.images, bpy.data.collections)
     before = [set(pool) for pool in pools]
     active, selected = context.view_layer.objects.active, list(context.selected_objects)
     try:
-        convert(job.head, job.hair, reference, output, mode, job.hairlod, "AUTO", offset)
+        notes = []
+        convert(job.head, job.hair, reference, output, mode, job.hairlod, "AUTO", offset,
+                export_dds=export_dds, notes=notes)
+        job.detail = " / ".join(notes)
     finally:
         created = [item for pool, old in zip(pools, before) for item in pool if item not in old]
         if created:
@@ -170,7 +175,7 @@ class RX3_OT_batch(bpy.types.Operator):
             self.report({"WARNING"}, "Scan the source folder and select a complete set")
             return {"CANCELLED"}
         self.job_args = (bpy.path.abspath(ref), bpy.path.abspath(s.output),
-                        s.hair_mode, tuple(s.model_offset))
+                        s.hair_mode, tuple(s.model_offset), s.export_dds)
         self.done = self.failed = 0
         for job in self.queue:
             job.status, job.detail = "Queued", ""
@@ -249,11 +254,12 @@ class RX3_PT_converter(bpy.types.Panel):
                 job = s.jobs[s.index]
                 box.label(text=bpy.path.relpath(job.head, start=bpy.path.abspath(s.source)), icon="FILE")
                 if job.detail:
-                    box.label(text=job.detail, icon="ERROR")
+                    box.label(text=job.detail, icon="INFO" if job.status == "Done" else "ERROR")
         col.operator("import_scene.rx3_face", icon="IMPORT")
         draw_reference(col.box(), s)
         box = col.box()
         section_header(box, "Export settings", "EXPORT")
+        box.prop(s, "export_dds")
         box.prop(s, "hair_mode", text="")
         box.prop(s, "model_offset")
         box.label(text="Output directory")

@@ -54,6 +54,19 @@ class Files(unittest.TestCase):
             with export_paths(self.root, "../invalid"):
                 self.fail("Invalid player ID accepted")
 
+    def test_dds_collision_moves_whole_batch(self):
+        with patch("rx3_face.files.datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 16, 9, 17, 30)
+            folder = self.root / "164835"
+            folder.mkdir()
+            old = folder / "coeff_164835_1612202609173000.dds"
+            old.write_bytes(b"existing")
+            with export_paths(self.root, "164835", ("specmask", "coeff")) as paths:
+                self.assertEqual(len(paths), 5)
+                self.assertTrue(all(path.stem.endswith("1612202609173001") for path in paths.values()))
+            self.assertEqual(old.read_bytes(), b"existing")
+            self.assertEqual(len(list(folder.iterdir())), 6)
+
 
 if __name__ == "__main__":
     unittest.main()

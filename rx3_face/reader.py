@@ -6,6 +6,7 @@ from struct import Struct, unpack_from
 
 DESCRIPTION, VERTICES, INDICES = 3263271920, 5798561, 5798132
 NAMES = 1285267122
+RASTER = 2047566042
 HAIR_BUFFER = re.compile(rb"geo_(haircap|hair)(?:_lash)?shape\.vertexbuffer\.\d+", re.I)
 FORMATS = {"3f32": "3f", "4f16": "4e", "2f32": "2f", "2f16": "2e"}
 

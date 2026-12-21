@@ -7,7 +7,8 @@ from mathutils.kdtree import KDTree
 from .importer import populate, hairlod_file, fc_name
 from . import VERSION
 from .reader import parse
-from .files import export_paths
+from .files import export_paths, find_texture
+from .textures import convert_textures
 from .neck import PIVOT, SCALE
 from .neck_match import neck_weights
 from .uv_match import complete_matches
@@ -216,7 +217,8 @@ def export_group(path, rig, objects):
 
 
 def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEAREST",
-            hairlod_path=None, year="AUTO", model_offset=(0, 0, 0)):
+            hairlod_path=None, year="AUTO", model_offset=(0, 0, 0), *,
+            export_dds=True, face_textures=None, hair_textures=None, notes=None):
     if hair_mode not in {item[0] for item in HAIR_MODES}:
         raise ValueError(f"Unknown hair transfer mode: {hair_mode}")
     output = Path(output)
@@ -226,6 +228,17 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
     if len(tokens) < 2 or not tokens[1].isdigit():
         raise ValueError("Expected head_ID_0.rx3")
     player = tokens[1]
+    dds, texture_status = {}, ""
+    if export_dds:
+        face_file = face_textures or find_texture(head_path, player, "face")
+        hair_file = hair_textures or find_texture(hair_path, player, "hair")
+        dds, texture_status = convert_textures(face_file, hair_file)
+        if not dds:
+            texture_status = "No texture RX3 found"
+        elif not face_file:
+            texture_status += " / No face textures"
+        elif not hair_file:
+            texture_status += " / No hair textures"
     head_part, eyes = parse(head_path.read_bytes())
     hair = parse(hair_path.read_bytes(), hair=True)
     if len(hair) not in (1, 2):
@@ -311,12 +324,18 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
                 block.name = name
                 if block.name != name:
                     raise ValueError(f"Cannot assign FBX name {name}")
-        with export_paths(output, player) as paths:
+        with export_paths(output, player, dds) as paths:
             for file, objects in groups.items():
                 export_group(paths[file], rig, objects)
+            for role, data in dds.items():
+                paths[role].write_bytes(data)
     finally:
         for block, name in occupied:
             block.rename(name, mode="ALWAYS")
+    if texture_status:
+        print(f"RX3 {player}: {texture_status}")
+        if notes is not None:
+            notes.append(texture_status)
     return list(names)
 
 
@@ -329,6 +348,9 @@ class RX3_OT_convert(bpy.types.Operator):
     head: bpy.props.StringProperty(name="Head RX3", subtype="FILE_PATH")
     hair: bpy.props.StringProperty(name="Hair RX3", subtype="FILE_PATH")
     hairlod: bpy.props.StringProperty(name="Hair LOD RX3 (auto if empty)", subtype="FILE_PATH")
+    export_dds: bpy.props.BoolProperty(name="Export DDS textures", default=True)
+    face_textures: bpy.props.StringProperty(name="Face textures RX3 (auto)", subtype="FILE_PATH")
+    hair_textures: bpy.props.StringProperty(name="Hair textures RX3 (auto)", subtype="FILE_PATH")
     year: bpy.props.EnumProperty(name="Source game", items=[
         ("AUTO", "Auto (RX3 layout)", ""), ("14", "FIFA 14", ""),
         ("15", "FIFA 15", ""), ("16", "FIFA 16", "")])
@@ -342,12 +364,17 @@ class RX3_OT_convert(bpy.types.Operator):
         from .sidebar import draw_reference
         for key in ("head", "hair", "hairlod", "year"):
             self.layout.prop(self, key)
+        self.layout.prop(self, "export_dds")
+        if self.export_dds:
+            self.layout.prop(self, "face_textures")
+            self.layout.prop(self, "hair_textures")
         draw_reference(self.layout.box(), self)
         self.layout.prop(self, "hair_mode")
         self.layout.prop(self, "model_offset")
         self.layout.prop(self, "output")
 
     def invoke(self, context, event):
+        self.export_dds = context.scene.rx3_settings.export_dds
         return context.window_manager.invoke_props_dialog(self, width=600)
 
     def execute(self, context):
@@ -358,12 +385,16 @@ class RX3_OT_convert(bpy.types.Operator):
             self.report({"ERROR"}, "Select all files and an output directory")
             return {"CANCELLED"}
         before = set(bpy.data.objects)
+        notes = []
         try:
             result = convert(*(bpy.path.abspath(p) for p in
                                (self.head, self.hair, str(ref), self.output)),
                              hair_mode=self.hair_mode, year=self.year,
                              hairlod_path=bpy.path.abspath(self.hairlod) if self.hairlod else None,
-                             model_offset=self.model_offset)
+                             model_offset=self.model_offset, export_dds=self.export_dds,
+                             face_textures=bpy.path.abspath(self.face_textures) if self.face_textures else None,
+                             hair_textures=bpy.path.abspath(self.hair_textures) if self.hair_textures else None,
+                             notes=notes)
         except Exception as error:
             for obj in set(bpy.data.objects)-before:
                 bpy.data.objects.remove(obj, do_unlink=True)
@@ -377,5 +408,5 @@ class RX3_OT_convert(bpy.types.Operator):
         for obj in result:
             obj.select_set(True)
         context.view_layer.objects.active = result[0]
-        self.report({"INFO"}, f"Exported {len(result)} meshes in 3 timestamped FBX files")
+        self.report({"INFO"}, " / ".join([f"Exported {len(result)} meshes in 3 FBX files", *notes]))
         return {"FINISHED"}

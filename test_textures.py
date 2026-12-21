@@ -49,6 +49,19 @@ COEFF = pack("<HHI", 0xffff, 0x07e0, 0xe4e4e4e4)
 HAIR = bytes([123, 51, 0, 0, 0, 0, 0, 0]) + SKIN
 
 
+def bc5_tile(data):
+    """Read one 16-byte BC5_UNORM tile independently of the exporter."""
+    def channel(block):
+        a, b = block[:2]
+        n = 7 if a > b else 5
+        palette = [a, b] + [((n-i)*a + i*b)//n for i in range(1, n)]
+        if a <= b:
+            palette.extend((0, 255))
+        bits = int.from_bytes(block[2:], "little")
+        return [palette[(bits >> (3*i)) & 7] for i in range(16)]
+    return np.array([channel(data[:8]), channel(data[8:])]).T.reshape(4, 4, 2)
+
+
 class TextureTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -84,15 +97,17 @@ class TextureTests(unittest.TestCase):
             path.write_bytes(container((name, 0, block), ("face", 0, SKIN)))
             maps, note = convert_textures(path)
             self.assertIn("RX3 normal", note)
-            self.assertEqual(maps.pop("normal")[148:156], block)
+            normal = maps.pop("normal")
+            self.assertEqual(unpack_from("<I", normal, 128)[0], 83)
+            np.testing.assert_array_equal(bc5_tile(normal[148:164]), decode(0, 4, 4, block)[:, :, :2])
             self.assertEqual(maps, expected)
 
-    def test_normal_preserves_format_alpha_and_existing_mask(self):
+    def test_normal_converts_rgb_to_bc5_and_preserves_existing_mask(self):
         path = self.root / "face.rx3"
         path.write_bytes(container(("head_cm", 0, SKIN), ("head_sk", 0, MASK)))
         expected, _ = convert_textures(path)
-        for fmt, dxgi, block in [(0, 71, NORMAL), (1, 74, b"\x77"*8 + NORMAL),
-                                 (2, 77, bytes([119, 51, 0, 0, 0, 0, 0, 0]) + NORMAL)]:
+        for fmt, block in [(0, NORMAL), (1, b"\x77"*8 + NORMAL),
+                           (2, bytes([119, 51, 0, 0, 0, 0, 0, 0]) + NORMAL)]:
             with self.subTest(fmt=fmt):
                 path.write_bytes(chunkzip(container(("head_sk", 0, MASK), ("head_nm", fmt, block),
                                                     ("head_cm", 0, SKIN))))
@@ -100,27 +115,66 @@ class TextureTests(unittest.TestCase):
                 self.assertIn("RX3 specmask", note)
                 normal = maps.pop("normal")
                 self.assertEqual(maps, expected)
-                self.assertEqual(unpack_from("<I", normal, 128)[0], dxgi)
+                self.assertEqual(normal[84:88], b"DX10")
+                self.assertEqual(unpack_from("<5I", normal, 128), (83, 3, 0, 1, 0))
+                self.assertEqual(unpack_from("<I", normal, 20)[0], 16)
                 self.assertEqual(unpack_from("<I", normal, 28)[0], 3)
-                self.assertEqual(len(normal), 148 + 3*len(block))
-                self.assertEqual(normal[148:148+len(block)], block)
-                if fmt:
-                    self.assertEqual(decode(fmt, 1, 1, normal[-16:])[0, 0, 3], 119)
+                self.assertEqual(len(normal), 148 + 3*16)
+                for start in (148, 164, 180):
+                    tile = bc5_tile(normal[start:start+16])
+                    np.testing.assert_array_equal(tile, decode(fmt, 4, 4, block)[:, :, :2])
 
     def test_unnamed_packed_normal_only(self):
         path = self.root / "face.rx3"
-        packed = bytes(range(8)) + pack("<HHI", 0xfc00, 0xfc00, 0)
+        packed = bytes([201, 49, 17, 83, 42, 66, 212, 3]) + pack("<HHI", 0xfc00, 0xfc00, 0)
         path.write_bytes(container(("", 2, packed), names=False))
         maps, _ = convert_textures(path)
         self.assertEqual(set(maps), {"normal"})
-        self.assertEqual(maps["normal"][148:164], packed)
+        tile = maps["normal"][148:164]
+        self.assertEqual(tile[:8], packed[:8])
+        np.testing.assert_array_equal(bc5_tile(tile), decode(2, 4, 4, packed)[:, :, [3, 1]])
+
+    def test_normal_interleaves_xy_per_block(self):
+        source, = parse_textures(container(("head_nm", 0, NORMAL)))
+        source.width = 8
+        source.levels = [NORMAL + MASK]
+        pixels = source.pixels()
+        dds = make_dds("normal", pixels, source)
+        self.assertEqual(unpack_from("<I", dds, 20)[0], 32)
+        self.assertEqual(len(dds), 148 + 32 + 3*16)
+        for i in (0, 1):
+            tile = bc5_tile(dds[148+16*i:164+16*i])
+            np.testing.assert_array_equal(tile, pixels[:, i*4:i*4+4, :2])
+        with self.assertRaises(ValueError):
+            make_dds("normal", pixels)
+
+    def test_packed_normal_uses_same_channels_for_every_mip(self):
+        alpha = bytes([82, 45, 0, 0, 0, 0, 0, 0])
+        packed = alpha + pack("<HHI", 0x0400, 0x0400, 0)
+        source, = parse_textures(container(("head_nm", 2, packed)))
+        # A supplied mip may have a different average green value.
+        source.levels.append(alpha + pack("<HHI", 0x0600, 0x0600, 0))
+        normal = make_dds("normal", source.pixels(), source)
+        self.assertEqual(normal[164:172], alpha)
+        self.assertEqual(bc5_tile(normal[164:180])[0, 0].tolist(), [82, 195])
+
+    def test_normal_generated_mips_renormalize_vectors(self):
+        # Alternate a forward and a sideways normal. Their normalized average
+        # has X near 0.71, which is approximately 218 in UNORM8.
+        block = pack("<HHI", 0xfc00, 0x841f, 0x44444444)
+        source, = parse_textures(container(("head_nm", 0, block)))
+        normal = make_dds("normal", source.pixels(), source)
+        np.testing.assert_allclose(bc5_tile(normal[164:180])[0, 0], [218, 131], atol=3)
 
     def test_normal_keeps_supplied_mips(self):
         source, = parse_textures(container(("head_nm", 0, NORMAL)))
         # Distinct lower levels reveal any unwanted mip regeneration.
-        source.levels.extend([MASK, SKIN])
+        source.levels.extend([MASK, pack("<HHI", 0x7bdf, 0x7bdf, 0)])
         dds = make_dds("normal", source.pixels(), source)
-        self.assertEqual(dds[148:], NORMAL + MASK + SKIN)
+        for i, block in enumerate(source.levels):
+            size = 4 >> i
+            tile = bc5_tile(dds[148+16*i:164+16*i])
+            np.testing.assert_array_equal(tile[:size, :size], decode(0, size, size, block)[:, :, :2])
 
     def test_generated_mask(self):
         color = np.full((512, 512, 3), [160, 125, 97], dtype=np.uint8)

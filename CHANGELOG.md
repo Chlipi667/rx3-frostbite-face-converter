@@ -2,6 +2,14 @@
 
 Each release lists changes since the previous tag. Empty categories are omitted. The first two versions were reconstructed from development history.
 
+## v0.10.2
+
+### Changed
+- Existing face normal maps now export as BC5_UNORM (DXGI 83). The exporter stores X and Y from red and green, or alpha and green for DXT5nm. It converts supplied mip levels and renormalizes vectors when filling missing levels. Faces without a normal map still export without one.
+
+### Added
+- Tests for BC5 block layout, channel values, packed DXT5nm normals and supplied mip levels.
+
 ## v0.10.1
 
 ### Added

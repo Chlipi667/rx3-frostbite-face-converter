@@ -1,13 +1,12 @@
-"""BC1 through BC4 texture blocks and DX10 DDS output. Uses Blender's NumPy."""
+"""BC1 through BC5 texture blocks and DX10 DDS output. Uses Blender's NumPy."""
 from struct import pack
 
 import numpy as np
 
 
 # DXGI_FORMAT values. The sRGB flag describes the stored color bytes.
-BC1_UNORM, BC1_SRGB, BC2_UNORM, BC3_UNORM, BC4_UNORM = 71, 72, 74, 77, 80
-NORMAL_FORMATS = {0: BC1_UNORM, 1: BC2_UNORM, 2: BC3_UNORM}
-FORMATS = {"color": BC1_SRGB, "specmask": BC4_UNORM,
+BC1_UNORM, BC1_SRGB, BC3_UNORM, BC4_UNORM, BC5_UNORM = 71, 72, 77, 80, 83
+FORMATS = {"color": BC1_SRGB, "specmask": BC4_UNORM, "normal": BC5_UNORM,
            "coeff": BC1_UNORM, "haircolor": BC3_UNORM}
 
 
@@ -115,7 +114,7 @@ def _remap_bc1(data, fmt, coeff):
     return np.column_stack((colors, selectors)).astype("<u4").tobytes()
 
 
-def _encode(pixels, fmt):
+def _encode(pixels, fmt, *, x_blocks=None):
     h, w, channels = pixels.shape
     if h % 4 or w % 4:
         pixels = np.pad(pixels, ((0, -h % 4), (0, -w % 4), (0, 0)), mode="edge")
@@ -127,14 +126,13 @@ def _encode(pixels, fmt):
         chunk = blocks[start:start+8192]
         if fmt == BC4_UNORM:
             data = _bc4(chunk[:, :, 0])
+        elif fmt == BC5_UNORM:
+            # Each 4x4 tile stores an unsigned BC4 X block followed by BC4 Y.
+            x = _bc4(chunk[:, :, 0]) if x_blocks is None else x_blocks[start:start+len(chunk)]
+            data = np.column_stack((x, _bc4(chunk[:, :, 1])))
         else:
             data = _bc1(chunk[:, :, :3])
-            if fmt == BC2_UNORM:
-                # DXT3 stores explicit 4-bit alpha, low nibble first.
-                alpha = (chunk[:, :, 3].astype(np.uint16) + 8) // 17
-                packed = alpha[:, ::2] | (alpha[:, 1::2] << 4)
-                data = np.column_stack((packed.astype(np.uint8), data))
-            elif fmt == BC3_UNORM:
+            if fmt == BC3_UNORM:
                 data = np.column_stack((_bc4(chunk[:, :, 3]), data))
         result.extend(data.tobytes())
     return bytes(result)
@@ -163,18 +161,56 @@ def _dds(fmt, width, height, levels):
     return header + pixel_format + pack("<I16x", caps) + dx10 + b"".join(levels)
 
 
+def is_dxt5nm(source, pixels):
+    """Detect alpha/green packing from the name or unused red and blue planes."""
+    if source.fmt != 2:
+        return False
+    if "dxt5nm" in source.name.replace("_", "").replace("-", ""):
+        return True
+    sample = pixels[::max(1, source.height//128), ::max(1, source.width//128)]
+    red, green, blue = sample[:, :, :3].mean(axis=(0, 1))
+    return (red > 248 or red < 7) and (blue < 7 or blue > 248) and abs(green-128) < 30
+
+
+def _half_normal(xy):
+    # Reconstruct positive Z, average in vector space and restore unit length.
+    h, w = xy.shape[:2]
+    vectors = xy.astype(np.float32) / 127.5 - 1
+    z = np.sqrt(np.maximum(0, 1 - np.sum(vectors**2, axis=2)))
+    xyz = np.dstack((vectors, z))
+    mean = xyz.reshape(max(1, h//2), min(2, h), max(1, w//2), min(2, w), 3).mean(axis=(1, 3))
+    length = np.linalg.norm(mean, axis=2, keepdims=True)
+    unit_xy = mean[:, :, :2] / np.maximum(length, 1e-6)
+    return np.rint((unit_xy + 1) * 127.5).astype(np.uint8)
+
+
+def _normal_dds(source, pixels):
+    if source is None:
+        raise ValueError("Normal export requires an existing RX3 raster")
+    height, width = pixels.shape[:2]
+    packed = is_dxt5nm(source, pixels)
+    levels = []
+    for level, data in enumerate(source.levels):
+        if level:
+            pixels = decode(source.fmt, max(1, width >> level), max(1, height >> level), data)
+        xy = pixels[:, :, [3, 1]] if packed else pixels[:, :, :2]
+        # DXT5 alpha already uses the exact BC4 representation needed for X.
+        x_blocks = np.frombuffer(data, dtype=np.uint8).reshape(-1, 16)[:, :8] if packed else None
+        levels.append(_encode(xy, BC5_UNORM, x_blocks=x_blocks))
+    while xy.shape[:2] != (1, 1):
+        xy = _half_normal(xy)
+        levels.append(_encode(xy, BC5_UNORM))
+    return _dds(BC5_UNORM, width, height, levels)
+
+
 def make_dds(role, pixels, source=None):
     """Keep compatible blocks verbatim. Complete missing mips down to 1x1."""
+    fmt = FORMATS[role]
+    if fmt == BC5_UNORM:
+        return _normal_dds(source, pixels)
     height, width = pixels.shape[:2]
     levels = []
-    if role == "normal":
-        if source is None:
-            raise ValueError("Normal export requires an existing RX3 raster")
-        # Preserve the original linear format, including X in alpha for DXT5nm.
-        fmt = NORMAL_FORMATS[source.fmt]
-    else:
-        fmt = FORMATS[role]
-    if source and (role == "normal" or (role, source.fmt) in (("color", 0), ("haircolor", 2))):
+    if source and (role, source.fmt) in (("color", 0), ("haircolor", 2)):
         levels.extend(source.levels)
     elif source and role in ("color", "coeff"):
         for data in source.levels:
@@ -186,7 +222,7 @@ def make_dds(role, pixels, source=None):
         if len(levels) == max(height, width).bit_length():
             return _dds(fmt, width, height, levels)
         last = len(levels) - 1
-        pixels = decode(source.fmt if role in ("haircolor", "normal") else 0, max(1, width >> last),
+        pixels = decode(2 if role == "haircolor" else 0, max(1, width >> last),
                         max(1, height >> last), levels[-1])
         if role in ("color", "coeff"):
             pixels = pixels[:, :, :3]

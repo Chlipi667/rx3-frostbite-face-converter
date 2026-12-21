@@ -3,7 +3,7 @@ import re
 
 import numpy as np
 
-from .dds import make_dds
+from .dds import is_dxt5nm, make_dds
 from .texture_rx3 import read_textures
 
 
@@ -63,7 +63,8 @@ def _sample(pixels):
     return pixels[::max(1, h//128), ::max(1, w//128), :3].astype(np.float32).transpose(2, 0, 1)
 
 
-def _face_role(name, pixels, single):
+def _face_role(raster, pixels, single):
+    name = raster.name
     r, g, b = _sample(pixels)
     # A FIFA 14 bump/normal can occupy the same slot as head_sk in later games.
     if re.search(r"bump|normal|(?:^|_)(?:bm|nm|nrm)(?:_|$)", name):
@@ -74,8 +75,8 @@ def _face_role(name, pixels, single):
         norm2 = (r/127.5 - 1)**2 + (g/127.5 - 1)**2 + (b/127.5 - 1)**2
         if np.mean(abs(norm2 - 1) < .12) > .75:
             return "normal"
-    if (r.mean() > 248 or r.mean() < 7) and b.mean() < 7 and abs(g.mean()-128) < 30:
-        return "normal"  # DXT5 normal with X in alpha and Y in green
+    if is_dxt5nm(raster, pixels):
+        return "normal"
     if single and re.search(r"color|diffuse|(?:^|_)cm(?:_|$)", name):
         return "color"
     # FIFA 16 packs additional information in blue. R and G still agree.
@@ -90,7 +91,7 @@ def _face_maps(rasters):
     selected = {}
     for raster in rasters:
         pixels = raster.pixels()
-        role = _face_role(raster.name, pixels, len(rasters) == 1)
+        role = _face_role(raster, pixels, len(rasters) == 1)
         if role in selected:
             raise ValueError(f"Ambiguous face {role} maps")
         selected[role] = (raster, pixels)

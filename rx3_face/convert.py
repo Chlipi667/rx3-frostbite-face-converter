@@ -332,10 +332,11 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
     finally:
         for block, name in occupied:
             block.rename(name, mode="ALWAYS")
-    if texture_status:
-        print(f"RX3 {player}: {texture_status}")
-        if notes is not None:
-            notes.append(texture_status)
+    target = f"{player}/{paths['head'].parent.name}"
+    status = f"{target} / {texture_status}" if texture_status else target
+    print(f"RX3 {status}")
+    if notes is not None:
+        notes.append(status)
     return list(names)
 
 

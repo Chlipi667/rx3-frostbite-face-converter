@@ -16,46 +16,114 @@ def _local_sum(channel, radius):
     return strips[:, size:] - strips[:, :-size]
 
 
-def generate_specmask(color):
-    """Estimate skin coverage on the shared FIFA face UV layout, in color byte space."""
-    rgb = color[:, :, :3]
-    height, width = rgb.shape[:2]
-    # Match the legacy 512 mask resolution without upscaling small custom faces.
-    sy, sx = max(1, height // 512), max(1, width // 512)
-    rgb = rgb.reshape(height//sy, sy, width//sx, sx, 3).mean(axis=(1, 3), dtype=np.float32)
-    y, x = np.ogrid[:len(rgb), :rgb.shape[1]]
-    y = (y + .5) / len(rgb)
-    x = np.abs((x + .5) / rgb.shape[1] - .5)
-    # Estimate the baseline independently for each skin tone. The cheeks,
-    # central forehead and lower neck avoid the eyes, eyebrows and facial hair.
-    skin = (((y > .36) & (y < .43) & (x > .11) & (x < .18)) |
-            ((y > .18) & (y < .24) & (x < .08)) |
-            ((y > .75) & (y < .82) & (x < .25)))
-    samples = rgb[skin] if skin.any() else rgb.reshape(-1, 3)
-    red, green, _ = np.median(samples, axis=0)
-    # Relative red retains fine dark hair and brow detail. Desaturated highlights
-    # on hair can be brighter than skin, so also compare the local red/green bias.
+def _blur(channel, radius):
+    return (_local_sum(channel, radius) / (2 * radius + 1)**2).astype(np.float32)
+
+
+def _smoothstep(low, high, values):
+    t = np.clip((values - low) / (high - low), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def _resize_plane(plane, shape):
+    """Bilinear sampling at texel centers, e.g. 512 head_sk onto 1024 head_cm."""
+    for axis, size in enumerate(shape):
+        if size == plane.shape[axis]:
+            continue
+        coords = (np.arange(size, dtype=np.float32) + .5) * (plane.shape[axis] / size) - .5
+        left = np.floor(coords).astype(int)
+        weight = (coords - left).astype(np.float32)
+        if axis == 0:
+            weight = weight[:, None]
+        plane = (np.take(plane, left, axis=axis, mode="clip") * (1 - weight)
+                 + np.take(plane, left + 1, axis=axis, mode="clip") * weight)
+    return plane
+
+
+def _skin_coverage(rgb, tone, x, y, source):
+    """Estimate skin coverage on the shared FIFA face UV layout."""
+    red, green, _ = tone
     r, g = rgb[:, :, 0], rgb[:, :, 1]
     strength = r / max(red, 1)
     if red - green > 8:
+        # Highlights on hair can be brighter than skin. Compare the red/green
+        # bias both per texel and across neighboring strands.
         chroma = (r - g) / (red - green)
-        strength = np.minimum(strength, .49 + .50 * chroma)
-        # Light hair may be brighter than the sampled skin. Compare normalized
-        # color over several strands to avoid turning each highlight into skin.
-        radius = max(1, min(rgb.shape[:2]) // 96)
-        saturation = _local_sum(r - g, radius) / np.maximum(_local_sum(r, radius), 1)
+        strength = np.minimum(strength, .57 + .48 * chroma)
+        radius = max(1, min(r.shape) // 96)
+        saturation = _blur(r - g, radius) / np.maximum(_blur(r, radius), 1)
         relative = saturation * red / (red - green)
         strength = np.minimum(strength, .08 + 1.10 * relative)
-    mask = np.clip((strength - .39) / .48, 0, 1)
-    mask = mask * mask * (3 - 2 * mask)
+    mask = _smoothstep(.39, .83, strength)
     # Keep baked shadows on the eyelids and lips from reading as facial hair.
     lids = ((x - .118) / .083)**2 + ((y - .326) / .029)**2
     lips = (x / .088)**2 + ((y - .514) / .03)**2
     relief = np.clip((1 - np.minimum(lids, lips)) * 2, 0, 1)
     mask += (1 - mask) * relief * np.clip((strength - .16) * 5, 0, 1)
-    # The bottom strip contains separate mouth/teeth islands, dark even on bare skin.
-    mouth = np.clip((y - .83) / .03, 0, 1)
-    return np.rint(255 * mask + 240 * (1 - mask) * mouth).astype(np.uint8)
+    # Suppress isolated bright strands surrounded by hair, including blond hair.
+    density = _blur(mask, max(2, min(r.shape) // 45))
+    if source is not None:
+        # Retain the authored edges and beard. Only force dense hair to black.
+        height, width = source.shape
+        shape = (max(height, r.shape[0]), max(width, r.shape[1]))
+        coverage = _resize_plane(source.astype(np.float32) / 255, shape)
+        coverage[_resize_plane(density, shape) < .04] = 0
+        return coverage
+    mask *= _smoothstep(.38, .62, density)
+    return .6 * _blur(mask, max(1, min(r.shape) // 380)) + .4 * mask
+
+
+def _skin_detail(value, relative):
+    """Extract dark pores and stubble from color using two high-pass radii."""
+    size = min(value.shape)
+    fine = _blur(value, 1)
+    broad = _blur(value, max(2, size // 200))
+    dark = .7 * fine + .3 * broad - value
+    # Reduce gain near strong edges and on flat DXT blocks. Amplifying the
+    # small jumps between those blocks would draw contour lines across skin.
+    contrast = _blur(np.abs(dark), max(2, size // 145))
+    flat = _blur(np.abs(fine - value) < .12, max(2, size // 128))
+    flat = _smoothstep(.10, .30, flat) * (1 - _smoothstep(3, 6, dark))
+    gain = 3 + (1 - flat) * (8 + 36 / (1 + (contrast / 1.9)**3))
+    pores = np.clip((dark - .45) * gain, 0, 315)
+    # Where smoothing erased the fine texture, fill in sparse, repeatable pores.
+    dots = np.random.default_rng(26).random(value.shape, dtype=np.float32)**15
+    pores += flat * 195 * dots
+    pores = .71 * pores + .29 * _blur(pores, 1)
+    # Keep skin light gray with limited shading, independent of complexion.
+    base = 246 - np.clip((.97 - relative) * 95, 0, 55)
+    return np.clip(base - pores + np.clip(-dark * 7, 0, 18), 0, 255)
+
+
+def generate_specmask(color, source=None):
+    """Use head_sk for coverage when available and head_cm for skin detail."""
+    height, width = color.shape[:2]
+    # Tiny rasters cannot resolve facial features. Keep an authored mask intact.
+    if source is not None and min(height, width) < 32:
+        return source
+    # Limit working memory for 2K and 4K mods while preserving larger head_sk maps.
+    sy, sx = max(1, height // 1024), max(1, width // 1024)
+    h, w = height // sy, width // sx
+    rgb = color[:, :, :3].reshape(h, sy, w, sx, 3).mean(axis=(1, 3), dtype=np.float32)
+    y = (np.arange(h, dtype=np.float32)[:, None] + .5) / h
+    x = np.abs((np.arange(w, dtype=np.float32)[None, :] + .5) / w - .5)
+    # The cheeks, central forehead and lower neck avoid eyes and facial hair.
+    skin = (((y > .36) & (y < .43) & (x > .11) & (x < .18)) |
+            ((y > .18) & (y < .24) & (x < .08)) |
+            ((y > .75) & (y < .82) & (x < .25)))
+    samples = rgb[skin] if skin.any() else rgb.reshape(-1, 3)
+    tone = np.median(samples, axis=0)
+    value = .5 * rgb[:, :, 0] + .4 * rgb[:, :, 1] + .1 * rgb[:, :, 2]
+    relative = value / max(.5 * tone[0] + .4 * tone[1] + .1 * tone[2], 1)
+    coverage = _skin_coverage(rgb, tone, x, y, source)
+    detail = _resize_plane(_skin_detail(value, relative), coverage.shape)
+    # Do not let pores or compression noise lighten solid hair.
+    mask = np.where(coverage < .04, 0, coverage * detail)
+    # The bottom strip contains separate dark mouth and teeth UV islands.
+    mouth = _smoothstep(.83, .87, y) * np.maximum(_smoothstep(.93, .96, y),
+                                                 1 - _smoothstep(.70, .92, relative))
+    mask += _resize_plane(mouth, mask.shape) * (255 - mask)
+    return np.rint(mask).astype(np.uint8)
 
 
 def _sample(pixels):
@@ -107,6 +175,8 @@ def _face_maps(rasters):
     if "specmask" in selected:
         # BC4 stores one scalar. Use R for both the grayscale and packed layouts.
         mask = selected["specmask"][1][:, :, 0]
+        if "color" in selected:
+            mask = generate_specmask(color, mask)
         origin = "RX3 specmask"
     elif "color" in selected:
         mask = generate_specmask(color)

@@ -114,16 +114,13 @@ def check(year, bald=False, shift=None):
                 "hair": [("hairlod", 0, low)] if bald else
                         [("hair", 0, strands), ("hairlod", 1, low)],
                 "haircap": [("haircap", 0, cap)]}
-    folder = folder / "164835"
-    head_file, = folder.glob("head_164835_*.fbx")
-    suffix = head_file.stem.split("_")[-1]
-    assert len(suffix) == 16 and suffix.isdigit()
+    folder = folder / "164835" / "var_0"
     positions = {}
     for file, entries in expected.items():
         # Clear object names so Blender cannot silently append suffixes on import.
         for obj in list(bpy.data.objects):
             bpy.data.objects.remove(obj, do_unlink=True)
-        bpy.ops.wm.fbx_import(filepath=str(folder/(file+"_164835_"+suffix+".fbx")))
+        bpy.ops.wm.fbx_import(filepath=str(folder / f"{file}_164835_0_0_mesh.fbx"))
         assert len([o for o in bpy.data.objects if o.type == "MESH"]) == len(entries)
         for kind, level, part in entries:
             name = f"{kind}_mat:{file}_164835_0_0_mesh_lod.{level:03d}"
@@ -131,7 +128,7 @@ def check(year, bald=False, shift=None):
             positions[name] = [tuple(obj.matrix_world @ v.co) for v in obj.data.vertices]
             if not shift:
                 verify(obj, kind, part, year)
-    print("Verified", folder.parent.name, bpy.app.version_string)
+    print("Verified", folder.parents[1].name, bpy.app.version_string)
     return positions
 
 

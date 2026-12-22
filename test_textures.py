@@ -180,25 +180,66 @@ class TextureTests(unittest.TestCase):
         color = np.full((512, 512, 3), [160, 125, 97], dtype=np.uint8)
         color[:60] = [32, 24, 19]
         mask = generate_specmask(color)
-        self.assertGreater(mask[100, 256], 240)
-        self.assertLess(mask[20, 256], 10)
+        patch = mask[90:115, 210:300]
+        self.assertGreater(np.median(patch), 235)
+        self.assertGreater(np.count_nonzero(patch < 160), 10)
+        self.assertFalse(mask[:40].any())
         color[:60] = [190, 184, 145]
-        self.assertLess(generate_specmask(color)[20, 256], 10)
+        color[20, 256] = [230, 200, 150]
+        self.assertFalse(generate_specmask(color)[:40].any())
+
+    def test_pores_and_hair_with_and_without_head_sk(self):
+        source = np.full((128, 128), 255, dtype=np.uint8)
+        source[48:56, 20:36] = 0  # Authored feature absent from the color map.
+        for tone in ([185, 143, 125], [85, 61, 43]):
+            color = np.full((256, 256, 3), tone, dtype=np.uint8)
+            color[:32] = [24, 18, 12]
+            color[50, 128] -= 6
+            for guide in (None, source):
+                mask = generate_specmask(color, guide)
+                self.assertEqual(mask.shape, (256, 256))
+                self.assertFalse(mask[:20].any())
+                self.assertTrue(235 < np.median(mask[45:60, 110:145]) < 255)
+                self.assertLess(mask[50, 128], 130)
+                self.assertEqual(mask[102, 52] == 0, guide is not None)
+                np.testing.assert_array_equal(mask, generate_specmask(color, guide))
+
+    def test_detail_preserves_higher_resolution_coverage(self):
+        color = np.full((64, 64, 3), [175, 140, 115], dtype=np.uint8)
+        guide = np.full((128, 128), 255, dtype=np.uint8)
+        guide[54:60, 35:39] = 0
+        mask = generate_specmask(color, guide)
+        self.assertEqual(mask.shape, guide.shape)
+        self.assertFalse(mask[54:60, 35:39].any())
+        self.assertGreater(np.median(mask[54:60, 39:41]), 210)
 
     def test_coeff_rgb_and_bc1_endpoint_order(self):
         for fmt, data in [
             (0, COEFF), (0, pack("<HHI", 0x001f, 0x07e0, 0x24242424)),
+            (0, pack("<HHI", 0x0000, 0xffff, 0xffffffff)),  # transparent BC1
             (2, bytes(8) + pack("<HHI", 0x0000, 0x07ff, 0xe4e4e4e4)),
             (2, bytes(8) + pack("<HHI", 0x07e0, 0x07e0, 0xffffffff)),
         ]:
             raster, = parse_textures(container(("hair_coeff", fmt, data)))
             rgba = raster.pixels()
             expected = rgba[:, :, [0, 2, 1]].copy()
-            expected[:, :, 2] = 255 - expected[:, :, 2]
+            expected[:, :, 2] = 255
             dds = make_dds("coeff", rgba, raster)
             result = decode(0, 4, 4, dds[148:156])
             self.assertTrue(np.all(result[:, :, 3] == 255))
             np.testing.assert_allclose(result[:, :, :3], expected, atol=5)
+
+    def test_coeff_blue_is_white_in_supplied_and_generated_mips(self):
+        for green in (0x0000, 0x07e0):
+            block = pack("<HHI", 0xf800 | green, 0x001f | green, 0xe4e4e4e4)
+            source, = parse_textures(container(("hair_coeff", 0, block)))
+            source.levels.append(pack("<HHI", 0x041f, 0x041f, 0))
+            dds = make_dds("coeff", source.pixels(), source)
+            for i, size in enumerate((4, 2, 1)):
+                pixels = decode(0, size, size, dds[148+8*i:156+8*i])
+                self.assertTrue(np.all(pixels[:, :, 2:] == 255))
+                if size < 4:
+                    self.assertTrue(np.all(pixels[:, :, 1] == 255))
 
     def test_truncation_and_invalid_mips(self):
         data = container(("head_cm", 0, SKIN))
@@ -228,7 +269,8 @@ class TextureTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             with export_paths(self.root, "23", ("coeff", "color")) as paths:
                 self.assertEqual(len(paths), 5)
-                self.assertEqual(len({p.stem.split("_")[-1] for p in paths.values()}), 1)
+                self.assertEqual({p.parent for p in paths.values()}, {self.root / "23/var_0"})
+                paths["color"].write_bytes(b"partial DDS")
                 raise RuntimeError("interrupted")
         self.assertFalse(list((self.root / "23").iterdir()))
 

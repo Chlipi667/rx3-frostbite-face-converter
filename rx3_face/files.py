@@ -1,7 +1,7 @@
 """File discovery and exclusive allocation of matching FBX and DDS paths."""
 from collections import defaultdict
-from contextlib import contextmanager
-from datetime import datetime, timedelta
+from contextlib import contextmanager, suppress
+from itertools import count
 from pathlib import Path
 import re
 from struct import unpack_from
@@ -91,32 +91,31 @@ def discover(root):
 
 @contextmanager
 def export_paths(folder, player, textures=()):
+    """Reserve a whole variant before any writer opens its first file."""
     if not player.isdigit():
         raise ValueError("Expected a numeric player ID")
+    names = {part: f"{part}_{player}_0_0_mesh.fbx" for part in ("head", "hair", "haircap")}
+    maps = {"color": "face", "specmask": "face", "normal": "face",
+            "haircolor": "hair", "coeff": "hair"}
+    for role in textures:
+        suffix = "color" if role == "haircolor" else role
+        names[role] = f"{maps[role]}_{player}_0_0_{suffix}.dds"
     folder = Path(folder) / player
     folder.mkdir(exist_ok=True, parents=True)
-    stamp = datetime.now()
-    while True:
-        suffix = stamp.strftime("%d%m%Y%H%M%S%f")[:16]
-        paths = {part: folder / f"{part}_{player}_{suffix}.fbx"
-                 for part in ("head", "hair", "haircap")}
-        paths.update({part: folder / f"{part}_{player}_{suffix}.dds" for part in textures})
-        created = []
+    for index in count():
+        variant = folder / f"var_{index}"
         try:
-            for path in paths.values():
-                with path.open("xb"):
-                    created.append(path)
-        except OSError as error:
-            for path in created:
-                path.unlink(missing_ok=True)
-            if not isinstance(error, FileExistsError):
-                raise
-            stamp += timedelta(milliseconds=10)
-        else:
-            break
+            variant.mkdir()
+        except FileExistsError:
+            continue
+        break
+    paths = {role: variant / name for role, name in names.items()}
     try:
         yield paths
     except BaseException:
-        for path in created:
+        for path in paths.values():
             path.unlink(missing_ok=True)
+        # Leave unrelated files alone if another program added any.
+        with suppress(OSError):
+            variant.rmdir()
         raise

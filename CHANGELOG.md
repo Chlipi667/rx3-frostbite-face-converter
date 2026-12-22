@@ -2,6 +2,21 @@
 
 Each release lists changes since the previous tag. Empty categories are omitted. The first two versions were reconstructed from development history.
 
+## v0.11.0
+
+### Changed
+- Batch, single-player and CLI exports now use `ID/var_0/`, `ID/var_1/` and so on. Each conversion reserves the first available folder and reports its path. Every variant keeps the same FC 26 filenames with fixed `_0_0_` fields.
+- Both generated and RX3-based specmasks use a two-scale high-pass filter on face color to bring out pores and stubble. The filter fills in lost pores on smooth skin with a repeatable pattern of dark dots. Skin stays light gray and dense hair is black. Color detail is sampled at up to 1024 × 1024.
+
+### Fixed
+- Hair coefficient DDS files now have a white blue channel at every mip level for both black and white source green channels. Source red stays in red and source blue moves to green.
+
+### Added
+- Tests cover variant allocation and rollback, all eight filenames, skin detail on different complexions, supplied mask resolution and the blue channel on supplied and generated mip levels.
+
+### Removed
+- Timestamp suffixes on new exports. Existing files are left in place.
+
 ## v0.10.2
 
 ### Changed

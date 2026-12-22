@@ -93,15 +93,15 @@ def _remap_bc1(data, fmt, coeff):
     a, b = colors & 65535, colors >> 16
     three = (a <= b) & (fmt == 0)
     if coeff:
-        # A transparent BC1 selector decodes to black, which needs a blue
-        # output after inversion. Fall back to encoding the decoded pixels.
+        # A transparent BC1 selector would override the white blue channel.
         if np.any(three & ((indices & (indices >> 1) & 0x55555555) != 0)):
             return None
 
         def swap(packed):
-            # RGB565 -> (R, B expanded to 6 bits, inverted G reduced to 5).
-            green, blue = (packed >> 5) & 63, packed & 31
-            return (packed & 0xf800) | ((2*blue + (blue >> 4)) << 5) | (31 - (green >> 1))
+            # RX3's unused G is black in older files and white in newer ones.
+            # Invert black to white and keep white, even on lossy source mips.
+            blue = packed & 31
+            return (packed & 0xf800) | ((2*blue + (blue >> 4)) << 5) | 31
 
         a, b = swap(a), swap(b)
     # In BC1 the endpoint order selects the palette. Swapping the endpoints
@@ -231,7 +231,7 @@ def make_dds(role, pixels, source=None):
             pixels = pixels[:, :, None]
         elif role == "coeff":
             pixels = pixels[:, :, [0, 2, 1]].copy()
-            pixels[:, :, 2] = 255 - pixels[:, :, 2]
+            pixels[:, :, 2] = 255
         elif role == "color":
             pixels = pixels[:, :, :3]
         levels.append(_encode(pixels, fmt))

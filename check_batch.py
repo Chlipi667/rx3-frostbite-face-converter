@@ -27,15 +27,18 @@ with tempfile.TemporaryDirectory() as temp:
     assert (out/"head.fbx").read_bytes() == b"old"
     player = out / "164835"
     with_textures = any(root.rglob("face_*_textures.rx3"))
-    assert len(list(player.glob("*.dds"))) == (12 if with_textures else 0)
-    assert len(list(player.glob("*_*.fbx"))) == 9
-    for head in player.glob("head_*.fbx"):
-        assert len(head.stem.split("_")[-1]) == 16
-        for kind in ("hair", "haircap"):
-            assert (player/head.name.replace("head",kind)).stat().st_size > 0
+    assert sorted(p.name for p in player.iterdir()) == ["var_0", "var_1", "var_2"]
+    for i, job in enumerate(s.jobs):
+        variant = player / f"var_{i}"
+        assert f"164835/var_{i}" in job.detail
+        assert len(list(variant.glob("*.dds"))) == (4 if with_textures else 0)
+        assert len(list(variant.glob("*.fbx"))) == 3
+        for kind in ("head", "hair", "haircap"):
+            assert (variant / f"{kind}_164835_0_0_mesh.fbx").stat().st_size > 0
         if with_textures:
-            for kind in ("color", "specmask", "haircolor", "coeff"):
-                dds = head.with_name(head.name.replace("head", kind)).with_suffix(".dds")
+            for kind in ("face_164835_0_0_color", "face_164835_0_0_specmask",
+                         "hair_164835_0_0_color", "hair_164835_0_0_coeff"):
+                dds = variant / (kind + ".dds")
                 image = bpy.data.images.load(str(dds))
                 assert min(image.size) >= 256
                 bpy.data.images.remove(image)
@@ -47,11 +50,11 @@ with tempfile.TemporaryDirectory() as temp:
     job = s.jobs[0]
     assert bpy.ops.rx3.convert_fc26(head=job.head, hair=job.hair, hairlod=job.hairlod,
                                     output=str(single)) == {"FINISHED"}
-    assert len(list((single / "164835").glob("*.fbx"))) == 3
-    assert len(list((single / "164835").glob("*.dds"))) == (4 if with_textures else 0)
+    assert len(list((single / "164835/var_0").glob("*.fbx"))) == 3
+    assert len(list((single / "164835/var_0").glob("*.dds"))) == (4 if with_textures else 0)
     if with_textures:
         fbx_only = out / "fbx_only"
         assert bpy.ops.rx3.convert_fc26(head=job.head, hair=job.hair, hairlod=job.hairlod,
                                        output=str(fbx_only), export_dds=False) == {"FINISHED"}
-        assert len(list((fbx_only / "164835").glob("*.fbx"))) == 3
+        assert len(list((fbx_only / "164835/var_0").glob("*.fbx"))) == 3
         assert not list(fbx_only.rglob("*.dds"))

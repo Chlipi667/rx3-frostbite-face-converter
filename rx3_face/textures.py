@@ -205,6 +205,28 @@ def _coeff_score(raster, pixels):
     return score
 
 
+def generate_coeff_mask(hair, shape):
+    """Extract strand detail from unmasked hair RGB at the coefficient resolution."""
+    # Work in stored color bytes, including texels hidden by the hair alpha.
+    value = (.299 * hair[:, :, 0].astype(np.float32) +
+             .587 * hair[:, :, 1].astype(np.float32) +
+             .114 * hair[:, :, 2].astype(np.float32))
+    h, w = value.shape
+    sy, sx = max(1, h // shape[0]), max(1, w // shape[1])
+    # Power-of-two RX3 maps. Average when reducing, interpolate when enlarging.
+    if sy > 1 or sx > 1:
+        value = value.reshape(h // sy, sy, w // sx, sx).mean(axis=(1, 3))
+    value = np.sqrt(_resize_plane(value, shape))
+    # Lightly suppress DXT noise before boosting high frequencies.
+    value = .8 * value + .2 * _blur(value, 1)
+    # Two box passes approximate a Gaussian. The square root above brings
+    # out dark strands while the soft limit suppresses seams between UV islands.
+    radius = max(1, min(shape) // 128)
+    detail = value - _blur(_blur(value, radius), radius)
+    # FC 26 reference alpha is centered near 116 with a range of about ±36.
+    return np.rint(116 + 36 * np.tanh(detail * (19.5 / 36))).astype(np.uint8)
+
+
 def _hair_maps(rasters):
     if len(rasters) != 2:
         raise ValueError("Expected hair color and coefficient maps")
@@ -215,8 +237,13 @@ def _hair_maps(rasters):
     coeff = int(scores[1] > scores[0])
     source, hair = entries[1-coeff]
     coeff_source, coefficients = entries[coeff]
-    return {"haircolor": make_dds("haircolor", hair, source),
-            "coeff": make_dds("coeff", coefficients, coeff_source)}
+    alpha = coefficients[:, :, 3]
+    mask = None
+    if alpha.min() == alpha.max() and alpha[0, 0] in (0, 255):
+        mask = generate_coeff_mask(hair, alpha.shape)
+    maps = {"haircolor": make_dds("haircolor", hair, source),
+            "coeff": make_dds("coeff", coefficients, coeff_source, coeff_mask=mask)}
+    return maps, "RX3 coeff mask" if mask is None else "High Pass coeff mask"
 
 
 def convert_textures(face_path=None, hair_path=None):
@@ -227,7 +254,9 @@ def convert_textures(face_path=None, hair_path=None):
         outputs.update(face)
         notes.append(origin)
     if hair_path:
-        outputs.update(_hair_maps(read_textures(hair_path)))
+        hair, origin = _hair_maps(read_textures(hair_path))
+        outputs.update(hair)
+        notes.append(origin)
     if outputs:
         notes.insert(0, f"{len(outputs)} DDS")
     return outputs, " / ".join(notes)

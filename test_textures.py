@@ -11,7 +11,7 @@ from rx3_face.dds import decode, make_dds
 from rx3_face.files import discover, find_texture, export_paths
 from rx3_face.reader import NAMES, RASTER
 from rx3_face.texture_rx3 import parse_textures
-from rx3_face.textures import convert_textures, generate_specmask
+from rx3_face.textures import convert_textures, generate_coeff_mask, generate_specmask
 
 
 def container(*maps, names=True):
@@ -62,6 +62,35 @@ def bc5_tile(data):
     return np.array([channel(data[:8]), channel(data[8:])]).T.reshape(4, 4, 2)
 
 
+def bc7_tile(data):
+    """Scalar reader for BC7 modes 4 and 5, with no component rotation."""
+    bits = int.from_bytes(data, "little")
+
+    def read(n):
+        nonlocal bits
+        x = bits & ((1 << n) - 1)
+        bits >>= n
+        return x
+
+    mode = read(8)
+    if mode not in (16, 32, 144):
+        raise ValueError("Unexpected BC7 mode, rotation or index selection")
+    rgb, alpha, index = (7, 8, 2) if mode == 32 else (5, 6, 3)
+    endpoints = []
+    for precision in (rgb, rgb, rgb, alpha):
+        ends = [read(precision) for _ in range(2)]
+        endpoints.append([(v << (8 - precision)) | (v >> (2 * precision - 8)) for v in ends])
+    colors = [read(1 if i == 0 else 2) for i in range(16)]
+    masks = [read(index - 1 if i == 0 else index) for i in range(16)]
+    weights = {2: [0, 21, 43, 64], 3: [0, 9, 18, 27, 37, 46, 55, 64]}
+    pixels = []
+    for c, a in zip(colors, masks):
+        first, second = weights[2][c], weights[index][a]
+        factors = [second] * 3 + [first] if mode == 144 else [first] * 3 + [second]
+        pixels.append([((64 - w)*lo + w*hi + 32)//64 for w, (lo, hi) in zip(factors, endpoints)])
+    return np.array(pixels).reshape(4, 4, 4)
+
+
 class TextureTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -79,13 +108,13 @@ class TextureTests(unittest.TestCase):
             self.assertEqual(maps["haircolor"][148:164], HAIR)
             self.assertEqual(maps["specmask"][148:150], bytes([170, 170]))
             self.assertEqual(set(maps), {"color", "specmask", "coeff", "haircolor"})
-            for name, fmt in (("color", 72), ("specmask", 80), ("coeff", 71), ("haircolor", 77)):
+            for name, fmt in (("color", 72), ("specmask", 80), ("coeff", 98), ("haircolor", 78)):
                 dds = maps[name]
                 self.assertEqual(dds[:4], b"DDS ")
                 self.assertEqual(dds[84:88], b"DX10")
                 self.assertEqual(unpack_from("<5I", dds, 128), (fmt, 3, 0, 1, 0))
                 self.assertEqual(unpack_from("<I", dds, 28)[0], 3)
-                self.assertEqual(len(dds), 148 + 3 * (16 if fmt == 77 else 8))
+                self.assertEqual(len(dds), 148 + 3 * (16 if fmt in (78, 98) else 8))
 
     def test_optional_normal_is_independent_of_generated_mask(self):
         path = self.root / "face.rx3"
@@ -213,9 +242,9 @@ class TextureTests(unittest.TestCase):
         self.assertFalse(mask[54:60, 35:39].any())
         self.assertGreater(np.median(mask[54:60, 39:41]), 210)
 
-    def test_coeff_rgb_and_bc1_endpoint_order(self):
+    def test_coeff_bc7_channels(self):
         for fmt, data in [
-            (0, COEFF), (0, pack("<HHI", 0x001f, 0x07e0, 0x24242424)),
+            (0, COEFF),
             (0, pack("<HHI", 0x0000, 0xffff, 0xffffffff)),  # transparent BC1
             (2, bytes(8) + pack("<HHI", 0x0000, 0x07ff, 0xe4e4e4e4)),
             (2, bytes(8) + pack("<HHI", 0x07e0, 0x07e0, 0xffffffff)),
@@ -225,19 +254,91 @@ class TextureTests(unittest.TestCase):
             expected = rgba[:, :, [0, 2, 1]].copy()
             expected[:, :, 2] = 255
             dds = make_dds("coeff", rgba, raster)
-            result = decode(0, 4, 4, dds[148:156])
-            self.assertTrue(np.all(result[:, :, 3] == 255))
+            result = bc7_tile(dds[148:164])
+            np.testing.assert_array_equal(result[:, :, 3], rgba[:, :, 3])
             np.testing.assert_allclose(result[:, :, :3], expected, atol=5)
+
+    def test_bc7_dxt1_midpoint_uses_finer_rgb_indices(self):
+        block = pack("<HHI", 0x001f, 0x07e0, 0x24242424)
+        raster, = parse_textures(container(("hair_coeff", 0, block)))
+        dds = make_dds("coeff", raster.pixels(), raster)
+        # Mode 4 with 3-bit color indices. Weight 27/64 is the closest
+        # available interpolation to the DXT1 midpoint at 127.
+        self.assertEqual(dds[148], 144)
+        result = bc7_tile(dds[148:164])
+        np.testing.assert_array_equal(result[0, :, 1], [255, 0, 108, 255])
+        self.assertTrue(np.all(result[:, :, 2:] == 255))
+
+    def test_bc7_independent_anchors_and_alpha_precision(self):
+        pixels = np.zeros((4, 4, 4), dtype=np.uint8)
+        pixels[:, :, 0] = [255, 0, 255, 0]
+        for alpha, mode in (([0, 36, 72, 108, 147, 183, 219, 255], 16), ([89, 143], 32)):
+            for values in (alpha, alpha[::-1]):
+                pixels[:, :, 3] = np.resize(values, (4, 4))
+                data = make_dds("coeff", pixels)
+                self.assertEqual(data[148], mode)
+                result = bc7_tile(data[148:164])
+                np.testing.assert_array_equal(result[:, :, 0], pixels[:, :, 0])
+                np.testing.assert_allclose(result[:, :, 3], pixels[:, :, 3], atol=1)
+
+    def test_coeff_mask_from_unmasked_color(self):
+        hair = np.full((32, 32, 4), 35, dtype=np.uint8)
+        hair[:, 12:14, :3] = 155
+        hair[:, 14:16, :3] = 4
+        hair[:, :, 3] = 0
+        for shape in ((16, 16), (32, 32), (64, 64)):
+            mask = generate_coeff_mask(hair, shape)
+            self.assertEqual(mask.shape, shape)
+            self.assertEqual(mask[0, 0], 116)
+            self.assertLess(mask.min(), 110)
+            self.assertGreater(mask.max(), 130)
+            visible = hair.copy()
+            visible[:, :, 3] = 255
+            np.testing.assert_array_equal(generate_coeff_mask(visible, shape), mask)
+
+    def test_missing_and_supplied_coeff_masks(self):
+        path = self.root / "hair.rx3"
+        for fmt, block in ((0, COEFF), (1, bytes(8) + COEFF), (2, bytes([255])*8 + COEFF)):
+            path.write_bytes(container(("hair_cm", 2, HAIR), ("hair_coeff", fmt, block)))
+            maps, note = convert_textures(hair_path=path)
+            self.assertIn("High Pass coeff mask", note)
+            self.assertEqual(maps["haircolor"][148:164], HAIR)
+            expected = generate_coeff_mask(decode(2, 4, 4, HAIR), (4, 4))
+            np.testing.assert_allclose(bc7_tile(maps["coeff"][148:164])[:, :, 3], expected, atol=6)
+        alpha = bytes([152, 86, 65, 16, 4, 65, 16, 4])
+        block = alpha + COEFF
+        path.write_bytes(container(("hair_cm", 2, HAIR), ("hair_coeff", 2, block)))
+        maps, note = convert_textures(hair_path=path)
+        self.assertIn("RX3 coeff mask", note)
+        np.testing.assert_allclose(bc7_tile(maps["coeff"][148:164])[:, :, 3],
+                                   decode(2, 4, 4, block)[:, :, 3], atol=2)
+
+    def test_haircolor_missing_mips_average_srgb_and_linear_alpha(self):
+        hair = np.zeros((2, 2, 4), dtype=np.uint8)
+        hair[0] = 255
+        dds = make_dds("haircolor", hair)
+        rgba = decode(2, 1, 1, dds[164:180])
+        np.testing.assert_allclose(rgba[0, 0, :3], [188, 188, 188], atol=4)
+        self.assertEqual(rgba[0, 0, 3], 128)
+
+    def test_authored_coeff_alpha_levels_are_preserved(self):
+        source, = parse_textures(container(("hair_coeff", 2, bytes([116])*2 + bytes(6) + COEFF)))
+        source.levels.append(bytes([147])*2 + bytes(6) + COEFF)
+        dds = make_dds("coeff", source.pixels(), source)
+        for i, value in enumerate((116, 147, 147)):
+            self.assertTrue(np.all(bc7_tile(dds[148+16*i:164+16*i])[:, :, 3] == value))
 
     def test_coeff_blue_is_white_in_supplied_and_generated_mips(self):
         for green in (0x0000, 0x07e0):
             block = pack("<HHI", 0xf800 | green, 0x001f | green, 0xe4e4e4e4)
             source, = parse_textures(container(("hair_coeff", 0, block)))
             source.levels.append(pack("<HHI", 0x041f, 0x041f, 0))
-            dds = make_dds("coeff", source.pixels(), source)
+            mask = np.array([[100, 140, 100, 140]] * 4, dtype=np.uint8)
+            dds = make_dds("coeff", source.pixels(), source, coeff_mask=mask)
             for i, size in enumerate((4, 2, 1)):
-                pixels = decode(0, size, size, dds[148+8*i:156+8*i])
-                self.assertTrue(np.all(pixels[:, :, 2:] == 255))
+                pixels = bc7_tile(dds[148+16*i:164+16*i])[:size, :size]
+                self.assertTrue(np.all(pixels[:, :, 2] == 255))
+                np.testing.assert_allclose(pixels[:, :, 3], mask if not i else 120, atol=1)
                 if size < 4:
                     self.assertTrue(np.all(pixels[:, :, 1] == 255))
 

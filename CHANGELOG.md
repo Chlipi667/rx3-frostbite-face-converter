@@ -2,6 +2,15 @@
 
 Each release lists changes since the previous tag. Empty categories are omitted. The first two versions were reconstructed from development history.
 
+## v0.11.1
+
+### Fixed
+- Hair coefficients now export as BC7_UNORM (DXGI 98) with a separate alpha mask. Hair color exports as BC3_UNORM_SRGB (DXGI 78) with its original transparency. Missing hair color mip levels use linear-light RGB filtering and linear alpha averaging.
+
+### Added
+- A High Pass fallback generates coefficient alpha from unmasked hair RGB when the original coefficient alpha is entirely black or white. The conversion result identifies the mask source.
+- A NumPy BC7 encoder with independent color and alpha indices, plus tests for block decoding, channel mapping, mask generation and mip levels.
+
 ## v0.11.0
 
 ### Changed

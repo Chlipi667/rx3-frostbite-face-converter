@@ -1,13 +1,13 @@
-"""BC1 through BC5 texture blocks and DX10 DDS output. Uses Blender's NumPy."""
+"""BC1, BC3, BC4, BC5 and BC7 texture blocks and DX10 DDS output. Uses Blender's NumPy."""
 from struct import pack
 
 import numpy as np
 
 
 # DXGI_FORMAT values. The sRGB flag describes the stored color bytes.
-BC1_UNORM, BC1_SRGB, BC3_UNORM, BC4_UNORM, BC5_UNORM = 71, 72, 77, 80, 83
+BC1_SRGB, BC3_SRGB, BC4_UNORM, BC5_UNORM, BC7_UNORM = 72, 78, 80, 83, 98
 FORMATS = {"color": BC1_SRGB, "specmask": BC4_UNORM, "normal": BC5_UNORM,
-           "coeff": BC1_UNORM, "haircolor": BC3_UNORM}
+           "coeff": BC7_UNORM, "haircolor": BC3_SRGB}
 
 
 def _palette(endpoints, bc1):
@@ -85,32 +85,79 @@ def _bc1(rgb):
     return np.column_stack((endpoints.astype("<u2").view("u1"), bits.astype("<u4").view("u1").reshape(-1, 4)))
 
 
-def _remap_bc1(data, fmt, coeff):
-    """Keep DXT color indices when converting to BC1, including 3-color blocks."""
-    # DXT3/5 store an alpha block before each opaque four-color block.
-    blocks = np.frombuffer(data, dtype="<u4").reshape(-1, 2 if fmt == 0 else 4)
-    colors, indices = blocks[:, -2], blocks[:, -1]
+def _bc7_plane(values, precision, weights):
+    """Fit one independent BC7 index stream and pack its endpoints and indices."""
+    # The longest axis gives the original endpoints for a DXT color line.
+    axis = np.ptp(values, axis=1).argmax(axis=1)
+    row = np.arange(len(values))
+    order = values[row, :, axis]
+    ends = values[row[:, None], np.stack([order.argmin(axis=1), order.argmax(axis=1)], axis=1)]
+    ends = (ends * ((1 << precision) - 1) + 127) // 255
+    expanded = (ends << (8 - precision)) | (ends >> (2 * precision - 8))
+    w = np.array(weights, dtype=np.int32)[None, :, None]
+    palette = (expanded[:, :1] * (64 - w) + expanded[:, 1:] * w + 32) >> 6
+    delta = values[:, :, None, :] - palette[:, None, :, :]
+    distance = np.einsum("...i,...i->...", delta, delta)
+    indices = distance.argmin(axis=2)
+    loss = distance.min(axis=2).sum(axis=1)
+
+    # The first texel omits its high bit. Reverse the palette as needed to
+    # keep the anchor in the lower half, independently for RGB and alpha.
+    flip = indices[:, 0] >= len(weights) // 2
+    indices[flip] = len(weights) - 1 - indices[flip]
+    ends[flip] = ends[flip, ::-1]
+    ends = ends.transpose(0, 2, 1).reshape(len(values), -1).astype(np.uint64)
+    shifts = np.arange(ends.shape[1], dtype=np.uint64) * precision
+    endpoints = (ends << shifts).sum(axis=1)
+    bits = len(weights).bit_length() - 1
+    shifts = np.maximum(0, np.arange(16) * bits - 1).astype(np.uint64)
+    selectors = (indices.astype(np.uint64) << shifts).sum(axis=1)
+    return endpoints, selectors, loss
+
+
+def _bc7(blocks):
+    """BC7 modes 4 and 5 keep hair coefficient RGB independent of the mask."""
+    values = blocks.astype(np.int32)
+    weights = (0, 21, 43, 64)
+    fine = (0, 9, 18, 27, 37, 46, 55, 64)
+    # Mode 5 has 7-bit RGB and 8-bit alpha endpoints, both with 2-bit indices.
+    rgb, ci, rgb_loss = _bc7_plane(values[:, :, :3], 7, weights)
+    alpha, ai, alpha_loss = _bc7_plane(values[:, :, 3:], 8, weights)
+    low = 32 | (rgb << 8) | (alpha << 50)
+    high = (alpha >> 14) | (ci << 2) | (ai << 33)
+
+    # Mode 4 trades endpoint precision for 3-bit alpha indices. Both modes
+    # use zero rotation. Pick the smaller decoded error for each 4x4 tile.
+    rgb4, ci4, rgb_loss4 = _bc7_plane(values[:, :, :3], 5, weights)
+    alpha4, ai4, alpha_loss4 = _bc7_plane(values[:, :, 3:], 6, fine)
+    loss5 = rgb_loss + alpha_loss
+    loss4 = rgb_loss4 + alpha_loss4
+    use4 = loss4 < loss5
+    low = np.where(use4, 16 | (rgb4 << 8) | (alpha4 << 38) | (ci4 << 50), low)
+    high = np.where(use4, (ci4 >> 14) | (ai4 << 17), high)
+    # DXT1 three-color midpoints can fall between the four RGB levels.
+    # Try mode 4's alternate index order where RGB quantization is visible.
+    candidates = np.flatnonzero(np.minimum(rgb_loss4, rgb_loss) > 64)
+    if candidates.size:
+        tiles = values[candidates]
+        rgb, ci, rgb_loss = _bc7_plane(tiles[:, :, :3], 5, fine)
+        alpha, ai, alpha_loss = _bc7_plane(tiles[:, :, 3:], 6, weights)
+        better = rgb_loss + alpha_loss < np.minimum(loss4, loss5)[candidates]
+        low[candidates[better]] = (144 | (rgb << 8) | (alpha << 38) | (ai << 50))[better]
+        high[candidates[better]] = ((ai >> 14) | (ci << 17))[better]
+    return np.column_stack((low, high)).astype("<u8").view("u1")
+
+
+def _opaque_bc1(data):
+    """Reuse the opaque RGB blocks of DXT3/5 in BC1 without changing colors."""
+    blocks = np.frombuffer(data, dtype="<u4").reshape(-1, 4)
+    colors, indices = blocks[:, 2], blocks[:, 3]
     a, b = colors & 65535, colors >> 16
-    three = (a <= b) & (fmt == 0)
-    if coeff:
-        # A transparent BC1 selector would override the white blue channel.
-        if np.any(three & ((indices & (indices >> 1) & 0x55555555) != 0)):
-            return None
-
-        def swap(packed):
-            # RX3's unused G is black in older files and white in newer ones.
-            # Invert black to white and keep white, even on lossy source mips.
-            blue = packed & 31
-            return (packed & 0xf800) | ((2*blue + (blue >> 4)) << 5) | 31
-
-        a, b = swap(a), swap(b)
-    # In BC1 the endpoint order selects the palette. Swapping the endpoints
-    # swaps 0/1 and, only in four-color mode, the interpolants 2/3.
-    flip = (a < b) ^ three
-    mask = np.where(three, ~(indices >> 1), np.uint32(0xffffffff)) & 0x55555555
-    selectors = np.where(flip, indices ^ mask, indices)
+    # BC1 requires descending endpoints to use the four-color palette.
+    flip = a < b
+    selectors = np.where(flip, indices ^ 0x55555555, indices)
     selectors[a == b] = 0
-    colors = np.where(flip, b | (a << 16), a | (b << 16))
+    colors = np.where(flip, b | (a << 16), colors)
     return np.column_stack((colors, selectors)).astype("<u4").tobytes()
 
 
@@ -124,7 +171,9 @@ def _encode(pixels, fmt, *, x_blocks=None):
     result = bytearray()
     for start in range(0, len(blocks), 8192):
         chunk = blocks[start:start+8192]
-        if fmt == BC4_UNORM:
+        if fmt == BC7_UNORM:
+            data = _bc7(chunk)
+        elif fmt == BC4_UNORM:
             data = _bc4(chunk[:, :, 0])
         elif fmt == BC5_UNORM:
             # Each 4x4 tile stores an unsigned BC4 X block followed by BC4 Y.
@@ -132,7 +181,7 @@ def _encode(pixels, fmt, *, x_blocks=None):
             data = np.column_stack((x, _bc4(chunk[:, :, 1])))
         else:
             data = _bc1(chunk[:, :, :3])
-            if fmt == BC3_UNORM:
+            if fmt == BC3_SRGB:
                 data = np.column_stack((_bc4(chunk[:, :, 3]), data))
         result.extend(data.tobytes())
     return bytes(result)
@@ -143,10 +192,14 @@ def _half(pixels, srgb=False):
     # RX3 sides are powers of two. A side that reached one stays at one.
     a = pixels.reshape(max(1, h//2), min(2, h), max(1, w//2), min(2, w), c)
     if srgb:
-        a = a.astype(np.float32) / 255
+        # Only RGB is sRGB. Alpha represents linear coverage.
+        alpha = a[..., 3:].mean(axis=(1, 3), dtype=np.float32) if c == 4 else None
+        a = a[..., :3].astype(np.float32) / 255
         linear = np.where(a <= .04045, a / 12.92, ((a+.055) / 1.055) ** 2.4)
         mean = linear.mean(axis=(1, 3))
         mean = np.where(mean <= .0031308, mean * 12.92, 1.055 * mean ** (1/2.4) - .055) * 255
+        if alpha is not None:
+            mean = np.dstack((mean, alpha))
     else:
         mean = a.mean(axis=(1, 3), dtype=np.float32)
     return np.rint(mean).astype(np.uint8)
@@ -203,39 +256,53 @@ def _normal_dds(source, pixels):
     return _dds(BC5_UNORM, width, height, levels)
 
 
-def make_dds(role, pixels, source=None):
+def _coeff_dds(source, pixels, mask):
+    """Convert each supplied RGB level and keep or replace its alpha chain."""
+    height, width = pixels.shape[:2]
+    levels = []
+    for level in range(len(source.levels) if source else 1):
+        if level:
+            pixels = decode(source.fmt, max(1, width >> level), max(1, height >> level),
+                            source.levels[level])
+            if mask is not None:
+                mask = _half(mask[:, :, None])[:, :, 0]
+        rgba = pixels[:, :, [0, 2, 1, 3]]
+        rgba[:, :, 2] = 255
+        if mask is not None:
+            rgba[:, :, 3] = mask
+        levels.append(_encode(rgba, BC7_UNORM))
+    while rgba.shape[:2] != (1, 1):
+        rgba = _half(rgba)
+        levels.append(_encode(rgba, BC7_UNORM))
+    return _dds(BC7_UNORM, width, height, levels)
+
+
+def make_dds(role, pixels, source=None, *, coeff_mask=None):
     """Keep compatible blocks verbatim. Complete missing mips down to 1x1."""
     fmt = FORMATS[role]
     if fmt == BC5_UNORM:
         return _normal_dds(source, pixels)
+    if fmt == BC7_UNORM:
+        return _coeff_dds(source, pixels, coeff_mask)
     height, width = pixels.shape[:2]
     levels = []
     if source and (role, source.fmt) in (("color", 0), ("haircolor", 2)):
         levels.extend(source.levels)
-    elif source and role in ("color", "coeff"):
-        for data in source.levels:
-            remapped = _remap_bc1(data, source.fmt, role == "coeff")
-            if remapped is None:
-                break
-            levels.append(remapped)
+    elif source and role == "color":
+        levels.extend(_opaque_bc1(data) for data in source.levels)
     if levels:
         if len(levels) == max(height, width).bit_length():
             return _dds(fmt, width, height, levels)
         last = len(levels) - 1
         pixels = decode(2 if role == "haircolor" else 0, max(1, width >> last),
                         max(1, height >> last), levels[-1])
-        if role in ("color", "coeff"):
-            pixels = pixels[:, :, :3]
-    else:
-        if role == "specmask":
-            pixels = pixels[:, :, None]
-        elif role == "coeff":
-            pixels = pixels[:, :, [0, 2, 1]].copy()
-            pixels[:, :, 2] = 255
-        elif role == "color":
-            pixels = pixels[:, :, :3]
+    elif role == "specmask":
+        pixels = pixels[:, :, None]
+    if role == "color":
+        pixels = pixels[:, :, :3]
+    if not levels:
         levels.append(_encode(pixels, fmt))
     while pixels.shape[:2] != (1, 1):
-        pixels = _half(pixels, fmt == BC1_SRGB)
+        pixels = _half(pixels, fmt in (BC1_SRGB, BC3_SRGB))
         levels.append(_encode(pixels, fmt))
     return _dds(fmt, width, height, levels)

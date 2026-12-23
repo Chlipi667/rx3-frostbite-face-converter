@@ -1,5 +1,6 @@
 """Install the ZIP and run an isolated mixed-edition sidebar batch."""
 from pathlib import Path
+from struct import unpack_from
 import tempfile
 import sys
 import os
@@ -36,15 +37,18 @@ with tempfile.TemporaryDirectory() as temp:
         for kind in ("head", "hair", "haircap"):
             assert (variant / f"{kind}_164835_0_0_mesh.fbx").stat().st_size > 0
         if with_textures:
-            for kind in ("face_164835_0_0_color", "face_164835_0_0_specmask",
-                         "hair_164835_0_0_color", "hair_164835_0_0_coeff"):
+            for kind, fmt in (("face_164835_0_0_color", 72), ("face_164835_0_0_specmask", 80),
+                              ("hair_164835_0_0_color", 78), ("hair_164835_0_0_coeff", 98)):
                 dds = variant / (kind + ".dds")
+                with dds.open("rb") as stream:
+                    assert unpack_from("<I", stream.read(148), 128) == (fmt,)
                 image = bpy.data.images.load(str(dds))
                 assert min(image.size) >= 256
                 bpy.data.images.remove(image)
     if with_textures:
         assert all(("Generated specmask" if j.year == "14" else "RX3 specmask") in j.detail
                    for j in s.jobs)
+        assert all("High Pass coeff mask" in j.detail for j in s.jobs)
     print(bpy.app.version_string, s.summary)
     single = out / "single"
     job = s.jobs[0]

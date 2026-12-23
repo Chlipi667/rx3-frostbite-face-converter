@@ -1,4 +1,4 @@
-# RX3 Frostbite Face Converter v0.11.0
+# RX3 Frostbite Face Converter v0.11.1
 
 Convert FIFA 14, 15 and 16 PC player models and textures into rigged FC 26 FBX files and DDS maps in Blender 5.2 or 5.3. Process one player or scan a folder for a batch.
 
@@ -70,8 +70,8 @@ The converter looks for the player's face and hair texture RX3 files next to the
 | `face_164835_0_0_color.dds` | BC1_UNORM_SRGB (72) | Face color, usually `head_cm` |
 | `face_164835_0_0_specmask.dds` | BC4_UNORM (80) | Skin coverage from `head_sk` or face color, with fine detail from face color |
 | `face_164835_0_0_normal.dds` | BC5_UNORM (83) | Existing face bump or normal map only |
-| `hair_164835_0_0_coeff.dds` | BC1_UNORM (71) | Hair coefficients mapped to (R, B, 255) |
-| `hair_164835_0_0_color.dds` | BC3_UNORM (77) | Hair color with alpha, usually `hair_cm` |
+| `hair_164835_0_0_coeff.dds` | BC7_UNORM (98) | RGB mapped to (R, B, 255) with the coefficient mask in alpha |
+| `hair_164835_0_0_color.dds` | BC3_UNORM_SRGB (78) | Hair color with its original alpha, usually `hair_cm` |
 
 The reader checks the image channels as well as internal names to recognize reordered or renamed mod maps. Face and hair containers are processed independently. Ambiguous maps or corrupt data stop the affected player. You can still export the meshes by clearing **Export DDS textures**.
 
@@ -79,9 +79,14 @@ An existing face normal map, including a FIFA 14 bump, exports separately as `no
 
 Select a finished row to see which source the converter used for skin coverage. **RX3 specmask** uses the red channel of `head_sk` because blue can carry other data in FIFA 16. **Generated specmask** estimates coverage from the cheeks, forehead and neck on the shared FIFA UV layout. Both paths use face color to darken dense hair and extract pores and stubble with a two-scale high-pass filter. Where compression or smoothing has erased the skin texture, the filter adds a repeatable pattern of fine dark dots on light gray skin. The filter works at up to 1024 × 1024 and preserves the resolution of larger supplied masks. Check unusual UV layouts, facial hair and painted highlights in game.
 
-RX3 hair coefficients have an unused green channel that can be black or white. The converter moves source blue to green and normalizes the final blue channel to white (255) on all mip levels.
+### Hair masks
 
-DDS files have DX10 headers and full mip chains down to 1 × 1. Compatible face color and hair color blocks are copied directly. Hair coefficients use RGB only. BC1 cannot retain a separate continuous alpha channel. Texture conversion uses the NumPy version bundled with Blender.
+The hair color and coefficient maps have separate alpha channels. The converter keeps hair color transparency and moves the original coefficient blue channel to green. The exported coefficient blue channel stays white (255). Select a completed row to see how its coefficient alpha was produced.
+
+- **RX3 coeff mask** keeps the supplied coefficient alpha and its existing mip levels, subject to BC7 compression.
+- **High Pass coeff mask** means the source alpha was entirely black or white. The converter reads the underlying hair RGB, including transparent pixels, scales it to the coefficient resolution and applies a high-pass filter to bring out strand detail. The generated grayscale mask approximates the FC 26 reference.
+
+DDS files have DX10 headers and full mip chains down to 1 × 1. Compatible face color and hair color blocks are copied directly. Missing hair color mip levels are filtered in linear light with alpha averaged separately. The BC7 encoder uses the NumPy version bundled with Blender. No external texture tools are required.
 
 ## Conversion settings
 

@@ -1,5 +1,5 @@
 """FC 26 multi-LOD conversion. Input objects are in rest pose."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 import bpy
 from mathutils import Matrix
@@ -11,7 +11,7 @@ from .files import export_paths, find_texture
 from .textures import convert_textures
 from .neck import PIVOT, SCALE
 from .neck_match import neck_weights
-from .uv_match import complete_matches
+from .uv_match import complete_matches, logical_vertices
 
 
 def layout(mesh):
@@ -38,31 +38,27 @@ def layout(mesh):
 def separate(source, reference):
     a, na, pairs = layout(source)
     b, nb, targets = layout(reference)
-    # Some RX3 exporters split one corner into coincident vertices. Preserve
-    # both and let them share weights only when the reference has a single UV.
-    extra = 0
-    for p in pairs.keys() - targets.keys():
-        ids = pairs.pop(p)
-        if p not in b or len({tuple(source.vertices[i].co) for i in ids}) != 1:
-            raise ValueError(f"Unexpected overlapping head UV at {p}")
-        extra += len(ids) - 1
-    if pairs.keys() != targets.keys() or len(a) != len(b) + extra:
-        raise ValueError("Incompatible head UV layouts")
+    # Separate recognizable pairs only. Leave other overlaps for the
+    # connectivity check, including pairs moved away from the reference UV.
+    separated = 0
     for p, ids in pairs.items():
+        if len(ids) != 2 or len(targets.get(p, ())) != 2:
+            continue
         i, j = ids
         k, l = targets[p]
         # Compare both assignments using adjacent UVs, independent of vertex order.
         direct = len(na[i] & nb[k]) + len(na[j] & nb[l])
         reverse = len(na[i] & nb[l]) + len(na[j] & nb[k])
         if direct == reverse:
-            raise ValueError(f"Ambiguous mouth pair at {p}")
+            continue
         if reverse > direct:
             k, l = l, k
         if sum(v-p[1] for _, v in na[i]) > sum(v-p[1] for _, v in na[j]):
             i, j, k, l = j, i, l, k
         a[i] = b[k] = (p[0], p[1]-1e-5)
         a[j] = b[l] = (p[0], p[1]+1e-5)
-    print(f"Separated {len(pairs)} UV pairs")
+        separated += 1
+    print(f"Separated {separated} UV pairs")
     return a, b
 
 
@@ -80,12 +76,29 @@ def project(obj, uv):
     return work, [v.co.copy() for v in key.data]
 
 
-def nearest(points, queries):
+def point_tree(points):
     tree = KDTree(len(points))
     for i, point in enumerate(points):
         tree.insert(point, i)
     tree.balance()
+    return tree
+
+
+def nearest(points, queries):
+    tree = point_tree(points)
     return [tree.find(q)[1] for q in queries]
+
+
+def unique_anchors(points, queries):
+    tree = point_tree(points)
+    hits = {}
+    for i, query in enumerate(queries):
+        first, second = tree.find_n(query, 2)
+        if first[2] <= .0005 and first[2] < second[2]:
+            hits[i] = first[1]
+    # If multiple source vertices claim a target, none can safely anchor it.
+    counts = Counter(hits.values())
+    return {i: j for i, j in hits.items() if counts[j] == 1}
 
 
 def transfer(src, dest, indices):
@@ -100,23 +113,27 @@ def transfer(src, dest, indices):
 
 def bind(head, ref):
     a, b = separate(head.data, ref.data)
+    unique, remap = logical_vertices(a, b, (v.co for v in head.data.vertices))
     src, queries = project(head, a)
     target, points = project(ref, b)
     try:
-        indices = nearest(points, queries)
-        anchors = {i: j for i, j in enumerate(indices) if (queries[i] - points[j]).length <= .0005}
-        neck_uvs = None
-        if len(anchors) < len(a):
-            indices = complete_matches(a, b, (e.vertices for e in head.data.edges),
+        # Split corners share a logical vertex and contribute all their edges.
+        anchors = unique_anchors(points, (queries[i] for i in unique))
+        if len(anchors) < len(b):
+            edges = ((remap[e.vertices[0]], remap[e.vertices[1]]) for e in head.data.edges)
+            matches = complete_matches([a[i] for i in unique], b, edges,
                                        (e.vertices for e in ref.data.edges), anchors)
-            # The neck mask uses RX3 V coordinates. This lookup is temporary.
-            neck_uvs = [(b[j][0], 1 - b[j][1]) for j in indices]
+            print(f"Recovered {len(b) - len(anchors)} head UV matches using neighboring vertices")
+        else:
+            matches = anchors
+        indices = [matches[i] for i in remap]
         if len(set(indices)) != len(b):
             raise ValueError(f"UV correspondence failed: {len(set(indices))} unique matches")
         transfer(target, src, indices)
         # The duplicate has identical topology and vertex indices.
         transfer(src, head, range(len(head.data.vertices)))
-        return neck_uvs
+        # Resolve the neck on the reference before expanding split vertices.
+        return [(u, 1 - v) for u, v in b], indices
     finally:
         for obj in (src, target):
             mesh = obj.data
@@ -162,13 +179,20 @@ def source_year(head, eyes):
     raise ValueError("Cannot detect FIFA edition. Select Source game manually.")
 
 
-def align_legacy(originals, objects, year, neck_uvs):
+def align_legacy(originals, objects, year, correspondence):
     if year == "16":
         return
     shift = -.02787 if year == "14" else 0
     for (kind, _, part), obj in zip(originals, objects, strict=True):
         if kind == "head":
-            weights = neck_weights(neck_uvs if neck_uvs is not None else part.channels["t0"])
+            reference_uvs, indices = correspondence
+            try:
+                mask = neck_weights(reference_uvs)
+            except ValueError:
+                # A custom reference may have edited neck UVs.
+                weights = neck_weights(part.channels["t0"])
+            else:
+                weights = [mask[j] for j in indices]
         else:
             weights = [1] * len(part.positions)
         for i, ((x, y, z), weight) in enumerate(zip(part.positions, weights, strict=True)):
@@ -275,8 +299,8 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
         names[obj] = name
 
     head = next(iter(names))
-    neck_uvs = bind(head, ref)
-    align_legacy(originals, names, year, neck_uvs)
+    correspondence = bind(head, ref)
+    align_legacy(originals, names, year, correspondence)
     for (kind, level, _), obj in zip(originals, list(names), strict=True):
         file = {"eyes": "head", "hairlod": "hair"}.get(kind, kind)
         if kind == "eyes":

@@ -1,8 +1,8 @@
 bl_info = {
     "name": "RX3 Frostbite Face Converter",
     "author": "Chliper",
-    "description": "Convert FIFA RX3 models and textures to FC 26 FBX and DDS sets with BC7 hair masks",
-    "version": (0, 11, 1),
+    "description": "Convert FIFA RX3 models and textures to FC 26 FBX and DDS with support for edited head UVs",
+    "version": (0, 11, 2),
     "blender": (5, 2, 0),
     "location": "3D Viewport > Sidebar > RX3 Frostbite Face Converter",
     "category": "Import-Export",

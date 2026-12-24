@@ -2,6 +2,15 @@
 
 Each release lists changes since the previous tag. Empty categories are omitted. The first two versions were reconstructed from development history.
 
+## v0.11.2
+
+### Fixed
+- Modded heads with overlapping UVs at distinct 3D positions can now receive separate FC 26 bone weights. The converter checks nearby mesh connections when local UV shifts alone cannot identify a match. It leaves the original head UV layers untouched.
+- Split corners with identical positions and UVs now contribute all their edges to matching. Neck protection uses the reference match for each copy.
+
+### Added
+- Tests cover overlapping UVs, multiple vertices claiming one reference point, reordered vertices, split corners in edited patches and ties that must stop conversion.
+
 ## v0.11.1
 
 ### Fixed

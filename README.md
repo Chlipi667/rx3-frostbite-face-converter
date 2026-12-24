@@ -1,4 +1,4 @@
-# RX3 Frostbite Face Converter v0.11.1
+# RX3 Frostbite Face Converter v0.11.2
 
 Convert FIFA 14, 15 and 16 PC player models and textures into rigged FC 26 FBX files and DDS maps in Blender 5.2 or 5.3. Process one player or scan a folder for a batch.
 
@@ -98,11 +98,19 @@ DDS files have DX10 headers and full mip chains down to 1 × 1. Compatible face 
 
 All source meshes use smooth shading. Older heads, eyes, hair, hair LOD and haircaps share the pivot (0, −0.05095, 1.7158) m. A UV mask protects 214 neck vertices and blends 271 transition vertices. **XYZ offset** moves all output meshes together after binding and LOD generation. The skeleton stays in place.
 
-For FIFA 14 and 15, the neck mask first matches UVs on the original 1/65536 grid. If a point is missing, the converter accepts one unique vertex within a radius of 0.0001 UV units.
+### Edited and overlapping head UVs
 
-If local edits exceed the usual head weight matching distance of 0.0005 UV units, the converter uses nearby matched vertices to recover the correspondence. At least 75% of vertices must already have unique matches. Recovered points must lie within 0.02 UV units and agree with at least three neighboring matches. The resulting reference UVs guide the neck mask. Missing or ambiguous matches stop that player. The original head UVs stay intact.
+Two vertices can share a UV coordinate and still need different bone weights. The converter keeps the original head UVs and vertex positions intact during weight transfer. It separates recognizable mouth pairs by ±0.00001 on temporary projections. Extra copies of a split corner can share a match only when their 3D positions and UVs coincide.
 
-Head weights transfer by one-to-one UV matching. Temporary projections separate coincident mouth UVs by ±0.00001. Extra split vertices with identical positions and UVs can share the weights of a single reference vertex. Eye meshes use the Head bone at weight 1. Eye UVChannel0 scales around (0.5, 0.5). The second UV layer is preserved when present and copied from the first otherwise. Hair meshes receive a VColor1 byte color attribute on face corners.
+1. The converter finds unique matches within 0.0005 UV units. When several vertices claim the same reference point, it sets all of them aside for further checks.
+2. If at least 75% of the head has unique matches, nearby matched vertices guide the search for locally shifted UVs. For overlaps, the converter checks whether the mesh edges allow only one complete assignment for the group. Otherwise, each pair selected by connectivity must be the unique best match in both directions.
+3. Each recovered match must lie within 0.02 UV units and agree with at least three matched neighbors. If the result remains ambiguous, conversion stops for that player and the batch continues.
+
+For FIFA 14 and 15, the converter maps neck protection from the matched reference vertices. The neck mask uses the original 1/65536 grid and accepts one unique vertex within 0.0001 UV units of a missing point. If a custom reference lacks a usable neck layout, the converter checks the original RX3 neck UVs.
+
+### Eyes and hair
+
+Eye meshes use the Head bone at weight 1. Eye UVChannel0 scales around (0.5, 0.5). The second UV layer is preserved when present and copied from the first otherwise. Hair meshes receive a VColor1 byte color attribute on face corners.
 
 | Hair transfer | CLI argument |
 | --- | --- |

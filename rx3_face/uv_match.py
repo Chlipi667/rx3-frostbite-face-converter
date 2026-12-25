@@ -2,6 +2,8 @@
 from collections import Counter, defaultdict
 from math import dist
 
+from .uv_patch import MAX_SHIFT, MIN_NEIGHBORS, recover_patches
+
 
 def logical_vertices(source, target, positions):
     """Return one representative per logical vertex and a map back to that list."""
@@ -72,7 +74,8 @@ def _forced_overlaps(groups, forward, reverse):
     return step
 
 
-def complete_matches(source, target, source_edges, target_edges, anchors):
+def complete_matches(source, target, source_edges, target_edges, anchors, *,
+                     source_faces=None, target_faces=None):
     """Extend a partial one-to-one UV map over locally displaced patches."""
     matches = dict(anchors)
     used = set(matches.values())
@@ -103,9 +106,9 @@ def complete_matches(source, target, source_edges, target_edges, anchors):
                         support[j].append(k)
             candidates = []
             for j, shared in support.items():
-                if len(shared) < 2 or dist(source[i], target[j]) > .02:
+                if len(shared) < 2 or dist(source[i], target[j]) > MAX_SHIFT:
                     continue
-                if len(shared) >= 3:
+                if len(shared) >= MIN_NEIGHBORS:
                     forward[i][j] = reverse[j][i] = len(shared)
                 # When UVs coincide, the translation cannot tell the vertices apart.
                 if source_counts[source[i]] > 1 or target_counts[target[j]] > 1:
@@ -130,13 +133,19 @@ def complete_matches(source, target, source_edges, target_edges, anchors):
                 if j is not None and _best(reverse[j]) == i:
                     step[i] = j
         if not step:
-            i = min(pending)
-            raise ValueError(f"Cannot resolve {len(pending)} head UVs uniquely "
-                             f"(vertex {i} at {source[i]})")
+            break
         matches.update(step)
         used.update(step.values())
         pending.difference_update(step)
-    for i in moved:
-        if sum(matches[k] in ref[matches[i]] for k in src[i]) < 3:
-            raise ValueError(f"Insufficient neighboring matches for head vertex {i}")
+    failed = pending | {i for i in moved - pending
+                        if sum(matches.get(k) in ref[matches[i]] for k in src[i]) < MIN_NEIGHBORS}
+    if failed:
+        if source_faces is None or target_faces is None:
+            i = min(failed)
+            raise ValueError(f"Cannot resolve {len(failed)} head UVs uniquely "
+                             f"(vertex {i} at {source[i]})")
+        repairs = recover_patches(source, target, src, ref, anchors, failed,
+                                  source_faces, target_faces)
+        matches.update(repairs)
+        print(f"Verified {len(repairs)} head UV matches by triangle winding and edges")
     return [matches[i] for i in range(len(source))]

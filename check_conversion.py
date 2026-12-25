@@ -4,6 +4,8 @@ import struct
 import sys
 import bpy
 import rx3_face
+from mathutils.kdtree import KDTree
+from rx3_face.neck_match import neck_weights
 from rx3_face.reader import parse, DESCRIPTION, VERTICES, INDICES
 
 root, output = map(Path, sys.argv[1:3])
@@ -38,6 +40,24 @@ pivot = (0, -.05095, 1.7158)
 scale_xyz = (top-pivot[2])/(max(p[2] for p in old.positions)-pivot[2])
 
 
+def reference_positions():
+    path = next((root / "26").glob("head*.fbx"))
+    bpy.ops.wm.fbx_import(filepath=str(path))
+    head = max((o for o in bpy.data.objects if o.name.startswith("head_mat:")),
+               key=lambda o: len(o.data.vertices))
+    points = [head.matrix_world @ v.co for v in head.data.vertices]
+    tree = KDTree(len(points))
+    uv = {loop.vertex_index: head.data.uv_layers[0].uv[loop.index].vector
+          for loop in head.data.loops}
+    for i, (u, v) in uv.items():
+        tree.insert((u, 1-v, 0), i)
+    tree.balance()
+    return tree, points
+
+
+tree, reference = reference_positions()
+
+
 def verify(obj, kind, part, year):
     mesh = obj.data
     assert len(obj.find_armature().data.bones) == 368
@@ -62,20 +82,19 @@ def verify(obj, kind, part, year):
     assert len(mesh.polygons) == len(part.faces)
     if kind == "head":
         assert abs(max((obj.matrix_world @ v.co).z for v in mesh.vertices)-top) < 1e-6
+        mask = neck_weights(part.channels["t0"])
+        assert sum(w <= .3 for w in mask) == 324
     for v, point in zip(mesh.vertices, part.positions):
         x, y, z = point
         expected = (x, y-.02787 if year == "14" else y, z)
+        w = mask[v.index] if kind == "head" else 1
         if year != "16":
-            if kind != "head" or z > 1.70:
-                expected = tuple(c+(q-c)*scale_xyz for q, c in zip(expected, pivot))
-            elif part.channels["t0"][v.index] not in fixed:
-                # The transition may move only along the ray through the pivot.
-                from mathutils import Vector
-                ray = Vector(expected)-Vector(pivot)
-                move = obj.matrix_world @ v.co-Vector(expected)
-                assert move.cross(ray).length < 1e-6
-                assert -1e-6 <= move.dot(ray) <= ray.length_squared*(scale_xyz-1)+1e-6
-                continue
+            expected = tuple(q + w*(scale_xyz-1)*(q-c) for q, c in zip(expected, pivot))
+        if w < 1:
+            _, j, distance = tree.find((*part.channels["t0"][v.index], 0))
+            assert distance <= .0005
+            t = max(0, (w-.30)/.70)
+            expected = reference[j].lerp(expected, t*t*(3-2*t))
         assert max(abs(x-y) for x,y in zip(obj.matrix_world @ v.co, expected)) < 1e-6
     for j, layer in enumerate(mesh.uv_layers):
         channel = part.channels.get(f"t{j}", part.channels["t0"])

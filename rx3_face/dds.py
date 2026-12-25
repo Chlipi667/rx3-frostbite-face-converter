@@ -7,7 +7,8 @@ import numpy as np
 # DXGI_FORMAT values. The sRGB flag describes the stored color bytes.
 BC1_SRGB, BC3_SRGB, BC4_UNORM, BC5_UNORM, BC7_UNORM = 72, 78, 80, 83, 98
 FORMATS = {"color": BC1_SRGB, "specmask": BC4_UNORM, "normal": BC5_UNORM,
-           "coeff": BC7_UNORM, "haircolor": BC3_SRGB}
+           "coeff": BC7_UNORM, "haircolor": BC3_SRGB,
+           "expression": BC5_UNORM, "ambient": BC4_UNORM}
 
 
 def _palette(endpoints, bc1):
@@ -28,13 +29,32 @@ def _palette(endpoints, bc1):
     return colors
 
 
+def _unpack_bc4(block):
+    a, b = block[:, :2].astype(np.int32).T
+    alpha = np.empty((len(block), 8), dtype=np.int32)
+    alpha[:, :2] = block[:, :2]
+    for j in range(1, 7):
+        short = ((5 - j) * a + j * b) // 5 if j < 5 else (0 if j == 5 else 255)
+        alpha[:, j+1] = np.where(a > b, ((7-j) * a + j * b) // 7, short)
+    bits = block[:, :8].view("<u8") >> np.uint64(16)
+    ix = (bits >> (3 * np.arange(16, dtype=np.uint64))) & 7
+    return alpha[np.arange(len(block))[:, None], ix].astype(np.uint8)
+
+
 def decode(fmt, width, height, payload):
-    """Expand one DXT1 (0), DXT3 (1) or DXT5 (2) RX3 mip without color management."""
+    """Expand DXT1/3/5 and unsigned BC4/5 blocks in stored channel order."""
     columns, rows = (width + 3) // 4, (height + 3) // 4
-    stride = 8 if fmt == 0 else 16
-    if fmt not in (0, 1, 2) or len(payload) != columns * rows * stride:
+    stride = 8 if fmt in (0, 4) else 16
+    if fmt not in (0, 1, 2, 4, 7) or len(payload) != columns * rows * stride:
         raise ValueError("Invalid RX3 DXT level")
     block = np.frombuffer(payload, dtype=np.uint8).reshape(-1, stride)
+    if fmt in (4, 7):
+        x = _unpack_bc4(block)
+        y = x if fmt == 4 else _unpack_bc4(block[:, 8:])
+        z = x if fmt == 4 else np.full_like(x, 255)
+        rgba = np.stack((x, y, z, np.full_like(x, 255)), axis=2)
+        tiles = rgba.reshape(rows, columns, 4, 4, 4).transpose(0, 2, 1, 3, 4)
+        return tiles.reshape(rows*4, columns*4, 4)[:height, :width]
     color = block[:, -8:]
     endpoints = color[:, :4].view("<u2").astype(np.int32)
     indices = ((color[:, 4:, None] >> np.arange(0, 8, 2, dtype=np.uint8)) & 3).reshape(-1, 16)
@@ -43,15 +63,7 @@ def decode(fmt, width, height, payload):
     if fmt == 1:
         rgba[:, :, 3] = ((block[:, :8, None] >> np.array([0, 4])) & 15).reshape(-1, 16) * 17
     elif fmt == 2:
-        a, b = block[:, :2].astype(np.int32).T
-        alpha = np.empty((len(block), 8), dtype=np.int32)
-        alpha[:, :2] = block[:, :2]
-        for j in range(1, 7):
-            short = ((5 - j) * a + j * b) // 5 if j < 5 else (0 if j == 5 else 255)
-            alpha[:, j+1] = np.where(a > b, ((7-j) * a + j * b) // 7, short)
-        bits = block[:, :8].view("<u8") >> np.uint64(16)
-        ix = (bits >> (3 * np.arange(16, dtype=np.uint64))) & 7
-        rgba[:, :, 3] = alpha[number, ix]
+        rgba[:, :, 3] = _unpack_bc4(block)
     tiles = rgba.reshape(rows, columns, 4, 4, 4).transpose(0, 2, 1, 3, 4)
     return tiles.reshape(rows*4, columns*4, 4)[:height, :width]
 
@@ -187,13 +199,23 @@ def _encode(pixels, fmt, *, x_blocks=None):
     return bytes(result)
 
 
-def _half(pixels, srgb=False):
+def _mip_cells(pixels):
     h, w, c = pixels.shape
-    # RX3 sides are powers of two. A side that reached one stays at one.
-    a = pixels.reshape(max(1, h//2), min(2, h), max(1, w//2), min(2, w), c)
+    # External images can have odd sides. Keep the DDS floor-halving rule.
+    for axis, n in enumerate((h, w)):
+        if n > 1 and n % 2:
+            p = np.linspace(0, n-1, n-1, dtype=np.float32)
+            lo = p.astype(int)
+            frac = (p-lo).reshape((-1, 1, 1) if axis == 0 else (1, -1, 1))
+            pixels = np.take(pixels, lo, axis) * (1-frac) + np.take(pixels, np.ceil(p).astype(int), axis) * frac
+    return pixels.reshape(max(1, h//2), min(2, h), max(1, w//2), min(2, w), c)
+
+
+def _half(pixels, srgb=False):
+    a = _mip_cells(pixels)
     if srgb:
         # Only RGB is sRGB. Alpha represents linear coverage.
-        alpha = a[..., 3:].mean(axis=(1, 3), dtype=np.float32) if c == 4 else None
+        alpha = a[..., 3:].mean(axis=(1, 3), dtype=np.float32) if pixels.shape[2] == 4 else None
         a = a[..., :3].astype(np.float32) / 255
         linear = np.where(a <= .04045, a / 12.92, ((a+.055) / 1.055) ** 2.4)
         mean = linear.mean(axis=(1, 3))
@@ -231,7 +253,7 @@ def _half_normal(xy):
     vectors = xy.astype(np.float32) / 127.5 - 1
     z = np.sqrt(np.maximum(0, 1 - np.sum(vectors**2, axis=2)))
     xyz = np.dstack((vectors, z))
-    mean = xyz.reshape(max(1, h//2), min(2, h), max(1, w//2), min(2, w), 3).mean(axis=(1, 3))
+    mean = _mip_cells(xyz).mean(axis=(1, 3))
     length = np.linalg.norm(mean, axis=2, keepdims=True)
     unit_xy = mean[:, :, :2] / np.maximum(length, 1e-6)
     return np.rint((unit_xy + 1) * 127.5).astype(np.uint8)
@@ -243,13 +265,13 @@ def _normal_dds(source, pixels):
     height, width = pixels.shape[:2]
     packed = is_dxt5nm(source, pixels)
     levels = []
-    for level, data in enumerate(source.levels):
+    for level, data in enumerate(source.levels or [None]):
         if level:
             pixels = decode(source.fmt, max(1, width >> level), max(1, height >> level), data)
         xy = pixels[:, :, [3, 1]] if packed else pixels[:, :, :2]
         # DXT5 alpha already uses the exact BC4 representation needed for X.
         x_blocks = np.frombuffer(data, dtype=np.uint8).reshape(-1, 16)[:, :8] if packed else None
-        levels.append(_encode(xy, BC5_UNORM, x_blocks=x_blocks))
+        levels.append(data if source.fmt == 7 else _encode(xy, BC5_UNORM, x_blocks=x_blocks))
     while xy.shape[:2] != (1, 1):
         xy = _half_normal(xy)
         levels.append(_encode(xy, BC5_UNORM))
@@ -260,7 +282,7 @@ def _coeff_dds(source, pixels, mask):
     """Convert each supplied RGB level and keep or replace its alpha chain."""
     height, width = pixels.shape[:2]
     levels = []
-    for level in range(len(source.levels) if source else 1):
+    for level in range(len(source.levels) if source and source.levels else 1):
         if level:
             pixels = decode(source.fmt, max(1, width >> level), max(1, height >> level),
                             source.levels[level])
@@ -286,9 +308,18 @@ def make_dds(role, pixels, source=None, *, coeff_mask=None):
         return _coeff_dds(source, pixels, coeff_mask)
     height, width = pixels.shape[:2]
     levels = []
+    if fmt == BC4_UNORM and source is not None and source.fmt == 4:
+        # A supplied FC 26 scalar DDS is already in the requested block format.
+        levels.extend(source.levels)
+        last = len(levels) - 1
+        pixels = decode(4, max(1, width >> last), max(1, height >> last), levels[-1])[:, :, :1]
+        while pixels.shape[:2] != (1, 1):
+            pixels = _half(pixels)
+            levels.append(_encode(pixels, fmt))
+        return _dds(fmt, width, height, levels)
     if source and (role, source.fmt) in (("color", 0), ("haircolor", 2)):
         levels.extend(source.levels)
-    elif source and role == "color":
+    elif source and role == "color" and source.fmt in (1, 2):
         levels.extend(_opaque_bc1(data) for data in source.levels)
     if levels:
         if len(levels) == max(height, width).bit_length():
@@ -296,7 +327,7 @@ def make_dds(role, pixels, source=None, *, coeff_mask=None):
         last = len(levels) - 1
         pixels = decode(2 if role == "haircolor" else 0, max(1, width >> last),
                         max(1, height >> last), levels[-1])
-    elif role == "specmask":
+    elif role in ("specmask", "ambient"):
         pixels = pixels[:, :, None]
     if role == "color":
         pixels = pixels[:, :, :3]

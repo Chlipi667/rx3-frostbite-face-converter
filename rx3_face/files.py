@@ -89,17 +89,25 @@ def discover(root):
             yield player, files, ", ".join(issues)
 
 
+def output_name(player, role):
+    """Keep the sidebar preview and the reserved path in sync."""
+    if role in ("head", "hair", "hairlod", "haircap"):
+        part = "hair" if role == "hairlod" else role
+        return f"{part}_{player}_0_0_mesh.fbx"
+    if role in ("expression", "ambient"):
+        suffix = "normal" if role == "expression" else "ambient"
+        return f"face_expression_{player}_0_0_{suffix}.dds"
+    part = {"color": "face", "specmask": "face", "normal": "face",
+            "haircolor": "hair", "coeff": "hair"}[role]
+    return f"{part}_{player}_0_0_{'color' if role == 'haircolor' else role}.dds"
+
+
 @contextmanager
-def export_paths(folder, player, textures=()):
+def export_paths(folder, player, textures=(), meshes=("head", "hair", "haircap")):
     """Reserve a whole variant before any writer opens its first file."""
     if not player.isdigit():
         raise ValueError("Expected a numeric player ID")
-    names = {part: f"{part}_{player}_0_0_mesh.fbx" for part in ("head", "hair", "haircap")}
-    maps = {"color": "face", "specmask": "face", "normal": "face",
-            "haircolor": "hair", "coeff": "hair"}
-    for role in textures:
-        suffix = "color" if role == "haircolor" else role
-        names[role] = f"{maps[role]}_{player}_0_0_{suffix}.dds"
+    names = {role: output_name(player, role) for role in (*meshes, *textures)}
     folder = Path(folder) / player
     folder.mkdir(exist_ok=True, parents=True)
     for index in count():

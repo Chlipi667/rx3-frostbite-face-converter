@@ -77,7 +77,7 @@ def _raster(section, name):
             or not 0 < h <= 4096 or w & (w-1) or h & (h-1)
             or not 1 <= count <= max(w, h).bit_length()):
         raise ValueError(f"Unsupported RX3 raster dimensions for {name} ({w} x {h})")
-    if fmt not in (0, 1, 2):
+    if fmt not in (0, 1, 2, 7):
         raise ValueError(f"Unsupported RX3 texture encoding {fmt} for {name}")
     levels = []
     pos = 16

@@ -126,7 +126,7 @@ class UVMatch(unittest.TestCase):
     def test_split_neck_protection(self):
         from rx3_face.convert import align_legacy
         from rx3_face.neck import INFLUENCE
-        from rx3_face.neck_match import GRID
+        from rx3_face.neck_match import GRID, matched_weights
         from rx3_face.reader import Part
 
         uv = [(u / GRID, v / GRID) for u, v in INFLUENCE]
@@ -137,10 +137,40 @@ class UVMatch(unittest.TestCase):
         faces = [(0, 1, 2), (4, 3, 2)]
         head = self.make_head(points, faces)
         part = Part([(x, y, 0) for x, y in points], faces, {"t0": points})
-        align_legacy([("head", 0, part)], [head], "15", (uv, indices))
+        mask = matched_weights(uv, indices, points)
+        align_legacy([("head", 0, part)], [head], "15", indices, mask)
         for i in (1, 4):
             self.assertEqual(tuple(head.data.vertices[i].co), part.positions[i])
         self.assertNotEqual(tuple(head.data.vertices[0].co), part.positions[0])
+
+    def test_neck_in_world_space_with_split_and_shuffled_points(self):
+        from mathutils import Matrix
+        from rx3_face.reconstruct import fit_neck
+
+        ref = self.make_head(self.target[:4], [(0, 1, 2), (1, 3, 2)])
+        head = self.make_head(self.target[:5], [(0, 1, 2), (4, 3, 1)])
+        ref.matrix_world = Matrix.Translation((.3, -.2, .4)) @ Matrix.Rotation(.4, 4, "X")
+        head.matrix_world = Matrix.Translation((-.2, .5, .6))
+        old = [v.co.copy() for v in head.data.vertices]
+        fit_neck(head, ref, [2, 1, 0, 3, 2], [1, .2, 0, 1])
+        for i, j in [(0, 2), (1, 1), (4, 2)]:
+            target = ref.matrix_world @ ref.data.vertices[j].co
+            self.assertLess((head.matrix_world @ head.data.vertices[i].co - target).length, 1e-6)
+        for i in [2, 3]:
+            self.assertEqual(head.data.vertices[i].co, old[i])
+
+    def test_lower_lod_fold_keeps_fixed_points(self):
+        from mathutils import Vector
+        from rx3_face.reconstruct import _limit_folds
+
+        obj = self.make_head(self.target[:3], [(0, 1, 2)])
+        points = [v.co.copy().freeze() for v in obj.data.vertices]
+        a, b, c = points
+        offsets = {a: Vector(), b: Vector(), c: Vector((0, -.12, 0))}
+        _limit_folds(points, offsets, obj.data.loop_triangles)
+        self.assertEqual(offsets[a], Vector())
+        self.assertEqual(offsets[b], Vector())
+        self.assertGreater((c + offsets[c]).y, 0)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import re
 import numpy as np
 
 from .dds import is_dxt5nm, make_dds
+from .images import ImageMap, read_image
 from .texture_rx3 import read_textures
 
 
@@ -104,7 +105,10 @@ def generate_specmask(color, source=None):
     # Limit working memory for 2K and 4K mods while preserving larger head_sk maps.
     sy, sx = max(1, height // 1024), max(1, width // 1024)
     h, w = height // sy, width // sx
-    rgb = color[:, :, :3].reshape(h, sy, w, sx, 3).mean(axis=(1, 3), dtype=np.float32)
+    if h*sy != height or w*sx != width:
+        rgb = np.stack([_resize_plane(plane, (h, w)) for plane in color[:, :, :3].transpose(2, 0, 1)], axis=2)
+    else:
+        rgb = color[:, :, :3].reshape(h, sy, w, sx, 3).mean(axis=(1, 3), dtype=np.float32)
     y = (np.arange(h, dtype=np.float32)[:, None] + .5) / h
     x = np.abs((np.arange(w, dtype=np.float32)[None, :] + .5) / w - .5)
     # The cheeks, central forehead and lower neck avoid eyes and facial hair.
@@ -133,6 +137,12 @@ def _sample(pixels):
 
 def _face_role(raster, pixels, single):
     name = raster.name
+    if "ambient" in name:
+        return "ambient"
+    if re.search(r"wkl|wrinkle|expression|(?:^|_)expr(?:_|$)", name):
+        return "expression"
+    if raster.fmt == 7:
+        return "normal"
     r, g, b = _sample(pixels)
     # A FIFA 14 bump/normal can occupy the same slot as head_sk in later games.
     if re.search(r"bump|normal|(?:^|_)(?:bm|nm|nrm)(?:_|$)", name):
@@ -153,40 +163,6 @@ def _face_role(raster, pixels, single):
     if re.search(r"spec|(?:^|_)sk(?:_|$)", name) and not (r.mean() > g.mean() > b.mean()):
         return "specmask"
     return "color"
-
-
-def _face_maps(rasters):
-    selected = {}
-    for raster in rasters:
-        pixels = raster.pixels()
-        role = _face_role(raster, pixels, len(rasters) == 1)
-        if role in selected:
-            raise ValueError(f"Ambiguous face {role} maps")
-        selected[role] = (raster, pixels)
-    outputs = {}
-    if "normal" in selected:
-        normal, pixels = selected["normal"]
-        outputs["normal"] = make_dds("normal", pixels, normal)
-    if "color" in selected:
-        source, color = selected["color"]
-        outputs["color"] = make_dds("color", color, source)
-    elif "normal" not in selected:
-        raise ValueError("Missing face color map")
-    if "specmask" in selected:
-        # BC4 stores one scalar. Use R for both the grayscale and packed layouts.
-        mask = selected["specmask"][1][:, :, 0]
-        if "color" in selected:
-            mask = generate_specmask(color, mask)
-        origin = "RX3 specmask"
-    elif "color" in selected:
-        mask = generate_specmask(color)
-        origin = "Generated specmask"
-    else:
-        return outputs, "RX3 normal only"
-    outputs["specmask"] = make_dds("specmask", mask)
-    if "normal" in outputs:
-        origin += " / RX3 normal"
-    return outputs, origin
 
 
 def _coeff_score(raster, pixels):
@@ -214,7 +190,7 @@ def generate_coeff_mask(hair, shape):
     h, w = value.shape
     sy, sx = max(1, h // shape[0]), max(1, w // shape[1])
     # Power-of-two RX3 maps. Average when reducing, interpolate when enlarging.
-    if sy > 1 or sx > 1:
+    if (sy > 1 or sx > 1) and not (h % sy or w % sx):
         value = value.reshape(h // sy, sy, w // sx, sx).mean(axis=(1, 3))
     value = np.sqrt(_resize_plane(value, shape))
     # Lightly suppress DXT noise before boosting high frequencies.
@@ -227,36 +203,155 @@ def generate_coeff_mask(hair, shape):
     return np.rint(116 + 36 * np.tanh(detail * (19.5 / 36))).astype(np.uint8)
 
 
-def _hair_maps(rasters):
-    if len(rasters) != 2:
-        raise ValueError("Expected hair color and coefficient maps")
-    entries = [(raster, raster.pixels()) for raster in rasters]
-    scores = [_coeff_score(*entry) for entry in entries]
-    if scores[0] == scores[1]:
-        raise ValueError("Ambiguous hair texture roles")
-    coeff = int(scores[1] > scores[0])
-    source, hair = entries[1-coeff]
-    coeff_source, coefficients = entries[coeff]
-    alpha = coefficients[:, :, 3]
-    mask = None
-    if alpha.min() == alpha.max() and alpha[0, 0] in (0, 255):
-        mask = generate_coeff_mask(hair, alpha.shape)
-    maps = {"haircolor": make_dds("haircolor", hair, source),
-            "coeff": make_dds("coeff", coefficients, coeff_source, coeff_mask=mask)}
-    return maps, "RX3 coeff mask" if mask is None else "High Pass coeff mask"
+def identify_maps(rasters, kind):
+    """Use one classification for preview and export, even for renamed maps."""
+    if kind == "hair":
+        if len(rasters) == 1:
+            r = rasters[0]
+            role = "coeff" if _coeff_score(r, r.pixels()) >= 2 else "haircolor"
+            return {role: r}
+        if len(rasters) != 2:
+            raise ValueError("Expected hair color and coefficient maps")
+        scores = [_coeff_score(r, r.pixels()) for r in rasters]
+        if scores[0] == scores[1]:
+            raise ValueError("Ambiguous hair texture roles")
+        coeff = int(scores[1] > scores[0])
+        return {"haircolor": rasters[1-coeff], "coeff": rasters[coeff]}
+    selected = {}
+    for raster in rasters:
+        role = _face_role(raster, raster.pixels(), len(rasters) == 1)
+        if role in selected:
+            if role == "normal" and "bump" in raster.name:
+                continue
+            if role != "normal" or "bump" not in selected[role].name:
+                raise ValueError(f"Ambiguous face {role} maps")
+        selected[role] = raster
+    return selected
 
 
-def convert_textures(face_path=None, hair_path=None):
-    outputs = {}
-    notes = []
-    if face_path:
-        face, origin = _face_maps(read_textures(face_path))
-        outputs.update(face)
-        notes.append(origin)
-    if hair_path:
-        hair, origin = _hair_maps(read_textures(hair_path))
-        outputs.update(hair)
-        notes.append(origin)
+def expression_ambient(source, pixels):
+    """Approximate crease occlusion from converging tangent normals at three scales."""
+    xy = pixels[:, :, [3, 1]] if is_dxt5nm(source, pixels) else pixels[:, :, :2]
+    x, y = (xy.astype(np.float32)/127.5 - 1).transpose(2, 0, 1)
+    # Opposing slopes that point into a crease darken the center. Flat regions
+    # remain white. Clamp borders so opposite edges of the atlas never interact.
+    shadow = np.zeros_like(x)
+    for radius, weight in ((1, .50), (3, .32), (7, .18)):
+        r = max(1, round(radius * min(x.shape) / 1024))
+        u = np.pad(_blur(x, r//2), ((0, 0), (r, r)), mode="edge")
+        v = np.pad(_blur(y, r//2), ((r, r), (0, 0)), mode="edge")
+        curvature = u[:, :-2*r] - u[:, 2*r:] + v[2*r:] - v[:-2*r]
+        shadow += weight * np.maximum(curvature - .008, 0)
+    return np.rint(255 * np.exp(-1.65 * shadow)).astype(np.uint8)
+
+
+def _fill_missing(selected, notes):
+    if "color" not in selected:
+        # A clearly marked neutral stand-in, never a recovered likeness.
+        base = np.full((1024, 1024, 4), (181, 133, 107, 255), dtype=np.uint8)
+        selected["color"] = ImageMap("neutral", base)
+        notes.append("Neutral face color")
+    if "haircolor" not in selected:
+        base = np.full((512, 512, 4), (48, 34, 28, 255), dtype=np.uint8)
+        selected["haircolor"] = ImageMap("neutral", base)
+        notes.append("Neutral hair color")
+    if "coeff" not in selected:
+        hair = selected["haircolor"].pixels()
+        values = np.empty_like(hair)
+        values[:, :, 0] = np.mean(hair[:, :, :3], axis=2)
+        values[:, :, 1] = 0
+        values[:, :, 2] = 128
+        values[:, :, 3] = 255
+        selected["coeff"] = ImageMap("derived", values)
+        notes.append("Generated coeff")
+
+
+def render_maps(selected, *, required=False):
+    selected = dict(selected)
+    outputs, notes = {}, []
+    if required:
+        _fill_missing(selected, notes)
+    color = None
+    if "color" in selected:
+        source = selected["color"]
+        color = source.pixels()
+        outputs["color"] = make_dds("color", color, source)
+    if "specmask" in selected:
+        source = selected["specmask"]
+        mask = source.pixels()[:, :, 0]
+        if color is not None and not getattr(source, "loose", False):
+            mask = generate_specmask(color, mask)
+        outputs["specmask"] = make_dds("specmask", mask, source)
+        notes.append("Supplied specmask" if getattr(source, "loose", False) else "RX3 specmask")
+    elif color is not None:
+        outputs["specmask"] = make_dds("specmask", generate_specmask(color))
+        notes.append("Generated specmask")
+    for role in ("normal", "expression"):
+        if role not in selected:
+            continue
+        source = selected[role]
+        pixels = source.pixels()
+        outputs[role] = make_dds(role, pixels, source)
+        notes.append(("Supplied " if getattr(source, "loose", False) else "RX3 ") + role)
+        if role == "expression":
+            if "ambient" in selected:
+                ambient = selected["ambient"].pixels()[:, :, 0]
+                notes.append("Supplied ambient")
+            else:
+                ambient = expression_ambient(source, pixels)
+                notes.append("Generated ambient")
+            outputs["ambient"] = make_dds("ambient", ambient, selected.get("ambient"))
+    if "haircolor" in selected:
+        source = selected["haircolor"]
+        hair = source.pixels()
+        outputs["haircolor"] = make_dds("haircolor", hair, source)
+    if "coeff" in selected:
+        source = selected["coeff"]
+        pixels = source.pixels()
+        alpha = pixels[:, :, 3]
+        mask = None
+        if "haircolor" in selected and alpha.min() == alpha.max() and alpha[0, 0] in (0, 255):
+            mask = generate_coeff_mask(hair, alpha.shape)
+        ready = getattr(source, "ready_coeff", b"")
+        if len(ready) > 148 and mask is None:
+            outputs["coeff"] = ready
+        else:
+            if ready:
+                pixels = pixels[:, :, [0, 2, 1, 3]]
+            outputs["coeff"] = make_dds("coeff", pixels, source, coeff_mask=mask)
+        notes.append("High Pass coeff mask" if mask is not None else
+                     "Supplied coeff mask" if getattr(source, "loose", False) else "RX3 coeff mask")
     if outputs:
         notes.insert(0, f"{len(outputs)} DDS")
     return outputs, " / ".join(notes)
+
+
+TEXTURES = ("color", "specmask", "normal", "expression", "ambient", "haircolor", "coeff")
+
+
+def load_maps(paths):
+    """Resolve each explicitly selected role, without rediscovering removed files."""
+    cache, selected = {}, {}
+    for role in TEXTURES:
+        path = paths.get(role)
+        if not path:
+            continue
+        if not str(path).lower().endswith(".rx3"):
+            selected[role] = read_image(path)
+            continue
+        kind = "hair" if role in ("coeff", "haircolor") else "face"
+        key = (kind, path)
+        if key not in cache:
+            cache[key] = identify_maps(read_textures(path), kind)
+        if role not in cache[key]:
+            raise ValueError(f"No {role} in {path}")
+        selected[role] = cache[key][role]
+    return selected
+
+
+def convert_textures(face_path=None, hair_path=None):
+    selected = {}
+    for kind, path in (("face", face_path), ("hair", hair_path)):
+        if path:
+            selected.update(identify_maps(read_textures(path), kind))
+    return render_maps(selected)

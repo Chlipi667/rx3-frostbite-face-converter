@@ -4,15 +4,16 @@ from textwrap import wrap
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatVectorProperty,
                        IntProperty, PointerProperty, StringProperty)
-from .convert import HAIR_MODES, convert, source_year
-from .files import discover
-from .reader import parse
+from .convert import HAIR_MODES, convert
+from .sources import scan_sources
+from . import source_ui
 
 TITLE = "RX3 Frostbite Face Converter"
 
 
 HELP = {
-    "Source models": "Select folder with your .rx3 assets. They will show up on the list.",
+    "Source models": "Select a folder with RX3 assets, loose textures or models. Review the detected players below.",
+    "Source files": "Each output is followed by its source folder. Select a row to replace or remove one input. Choose a role before adding an unrecognized file. A wrench marks generated outputs.",
     "FC 26 reference": 'Select FC 26 basehead to be used for conversion. "Default" uses FC 26 basehead provided with the tool.',
     "Export settings": "Select folder to export. You can also select weights transfer method and XYZ offset.",
 }
@@ -61,6 +62,11 @@ def draw_reference(layout, settings):
 
 
 class RX3Job(bpy.types.PropertyGroup):
+    files: CollectionProperty(type=source_ui.RX3Source)
+    file_index: IntProperty(default=0)
+    base: StringProperty()
+    add_role: EnumProperty(items=source_ui.ROLE_ITEMS, default="AUTO")
+    game: EnumProperty(items=source_ui.YEAR_ITEMS, default="AUTO")
     head: StringProperty()
     hair: StringProperty()
     hairlod: StringProperty()
@@ -95,8 +101,9 @@ class RX3_UL_jobs(bpy.types.UIList):
         row = layout.row(align=True)
         if item.status != "Skipped":
             row.prop(item, "enabled", text="")
-        row.label(text=item.name)
-        row.label(text="FIFA " + item.year if item.year else "—")
+        row.label(text=item.name or "Set ID")
+        year = item.year if item.game == "AUTO" else item.game
+        row.label(text="FC 26" if year == "FC" else "FIFA " + year)
         row.label(text=item.status, icon={"Done": "CHECKMARK", "Skipped": "ERROR",
                                         "Failed": "ERROR"}.get(item.status, "TIME"))
 
@@ -114,23 +121,14 @@ class RX3_OT_scan(bpy.types.Operator):
         invalidate(s, context)
         s.index = 0
         try:
-            for player, files, issue in discover(bpy.path.abspath(s.source)):
+            for player, base, sources in scan_sources(bpy.path.abspath(s.source)):
                 job = s.jobs.add()
-                job.name, job.head = player, str(files[0])
-                try:
-                    head, eyes = parse(files[0].read_bytes())
-                    job.year = source_year(head, eyes)
-                    if issue:
-                        raise ValueError(issue)
-                    job.hair, job.hairlod = map(str, files[1:])
-                    job.status = "Ready"
-                except (ValueError, OSError) as exc:
-                    job.status, job.detail, job.enabled = "Skipped", str(exc), False
+                job.name, job.base = player, str(base)
+                source_ui.refresh(job, sources)
         except (OSError, ValueError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
-        ready = sum(j.enabled for j in s.jobs)
-        s.summary = f"{ready} ready  /  {len(s.jobs) - ready} skipped" if s.jobs else "No head RX3 files found"
+        source_ui.summary(s)
         return {"FINISHED"}
 
 
@@ -142,8 +140,8 @@ def export_job(context, job, reference, output, mode, offset, export_dds):
     active, selected = context.view_layer.objects.active, list(context.selected_objects)
     try:
         notes = []
-        convert(job.head, job.hair, reference, output, mode, job.hairlod, "AUTO", offset,
-                export_dds=export_dds, notes=notes)
+        convert(job.head, job.hair, reference, output, mode, job.hairlod, job.game, offset,
+                export_dds=export_dds, notes=notes, sources=source_ui.plan(job), player=job.name)
         job.detail = " / ".join(notes)
     finally:
         created = [item for pool, old in zip(pools, before) for item in pool if item not in old]
@@ -247,15 +245,19 @@ class RX3_PT_converter(bpy.types.Panel):
         box = col.box()
         section_header(box, "Source models", "MESH_DATA")
         box.prop(s, "source", text="")
-        box.operator("rx3.scan", icon="VIEWZOOM")
+        box.operator("rx3.scan", text="Scan folder", icon="VIEWZOOM")
         if s.jobs:
             box.template_list("RX3_UL_jobs", "", s, "jobs", s, "index", rows=4)
             if 0 <= s.index < len(s.jobs):
                 job = s.jobs[s.index]
-                box.label(text=bpy.path.relpath(job.head, start=bpy.path.abspath(s.source)), icon="FILE")
+                if job.head and s.source:
+                    box.label(text=bpy.path.relpath(job.head, start=bpy.path.abspath(s.source)), icon="FILE")
                 if job.detail:
                     box.label(text=job.detail, icon="INFO" if job.status == "Done" else "ERROR")
         col.operator("import_scene.rx3_face", icon="IMPORT")
+        box = col.box()
+        section_header(box, "Source files", "FILE_FOLDER")
+        source_ui.draw_sources(box, s)
         draw_reference(col.box(), s)
         box = col.box()
         section_header(box, "Export settings", "EXPORT")
@@ -267,7 +269,7 @@ class RX3_PT_converter(bpy.types.Panel):
         col.operator("rx3.convert_fc26", text="Single player...", icon="USER")
         count = sum(j.enabled for j in s.jobs)
         row = col.row()
-        row.enabled = bool(s.output and count)
+        row.enabled = bool(s.output and count and not s.running)
         row.scale_y = 1.5
         row.operator("rx3.batch", text=f"Convert selected ({count})", icon="PLAY")
         if s.summary:
@@ -276,7 +278,7 @@ class RX3_PT_converter(bpy.types.Panel):
             layout.label(text="Esc stops after this player")
 
 
-CLASSES = (RX3_OT_info, RX3Job, RX3Settings, RX3_UL_jobs, RX3_OT_scan, RX3_OT_batch, RX3_PT_converter)
+CLASSES = (*source_ui.CLASSES, RX3_OT_info, RX3Job, RX3Settings, RX3_UL_jobs, RX3_OT_scan, RX3_OT_batch, RX3_PT_converter)
 
 
 def register():

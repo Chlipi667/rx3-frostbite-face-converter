@@ -1,16 +1,20 @@
 """FC 26 multi-LOD conversion. Input objects are in rest pose."""
 from collections import Counter, defaultdict
+from math import dist
 from pathlib import Path
 import bpy
 from mathutils import Matrix
 from mathutils.kdtree import KDTree
 from .importer import populate, hairlod_file, fc_name
 from . import VERSION
+from .models import model_parts, scalp_part
 from .reader import parse
+from .sources import inspect_file, player_id
 from .files import export_paths, find_texture
-from .textures import convert_textures
+from .textures import load_maps, render_maps
 from .neck import PIVOT, SCALE
-from .neck_match import neck_weights
+from .neck_match import matched_weights
+from .reconstruct import fit_neck, head_lods, reference_lods
 from .uv_match import complete_matches, logical_vertices
 
 
@@ -38,17 +42,27 @@ def layout(mesh):
 def separate(source, reference):
     a, na, pairs = layout(source)
     b, nb, targets = layout(reference)
+    # OBJ writers commonly round UVs to six decimals. Only snap a pair to
+    # a mutually unique reference pair, and only on the temporary projection.
+    near = {p: [q for q in targets if dist(p, q) <= 1e-6] for p in pairs}
+    claims = Counter(q for candidates in near.values() for q in candidates)
     # Separate recognizable pairs only. Leave other overlaps for the
     # connectivity check, including pairs moved away from the reference UV.
     separated = 0
-    for p, ids in pairs.items():
-        if len(ids) != 2 or len(targets.get(p, ())) != 2:
+    for point, ids in pairs.items():
+        if len(ids) != 2 or len(near[point]) != 1:
+            continue
+        p = near[point][0]
+        if claims[p] != 1 or len(targets[p]) != 2:
             continue
         i, j = ids
         k, l = targets[p]
         # Compare both assignments using adjacent UVs, independent of vertex order.
-        direct = len(na[i] & nb[k]) + len(na[j] & nb[l])
-        reverse = len(na[i] & nb[l]) + len(na[j] & nb[k])
+        def shared(x, y):
+            return sum(sum(dist(u, v) <= 1e-6 for v in nb[y]) == 1 for u in na[x])
+
+        direct = shared(i, k) + shared(j, l)
+        reverse = shared(i, l) + shared(j, k)
         if direct == reverse:
             continue
         if reverse > direct:
@@ -121,8 +135,10 @@ def bind(head, ref):
         anchors = unique_anchors(points, (queries[i] for i in unique))
         if len(anchors) < len(b):
             edges = ((remap[e.vertices[0]], remap[e.vertices[1]]) for e in head.data.edges)
-            matches = complete_matches([a[i] for i in unique], b, edges,
-                                       (e.vertices for e in ref.data.edges), anchors)
+            matches = complete_matches(
+                [a[i] for i in unique], b, edges, (e.vertices for e in ref.data.edges), anchors,
+                source_faces=(tuple(remap[i] for i in f.vertices) for f in head.data.polygons),
+                target_faces=(tuple(f.vertices) for f in ref.data.polygons))
             print(f"Recovered {len(b) - len(anchors)} head UV matches using neighboring vertices")
         else:
             matches = anchors
@@ -179,20 +195,13 @@ def source_year(head, eyes):
     raise ValueError("Cannot detect FIFA edition. Select Source game manually.")
 
 
-def align_legacy(originals, objects, year, correspondence):
-    if year == "16":
+def align_legacy(originals, objects, year, indices, mask):
+    if year in ("16", "FC"):
         return
     shift = -.02787 if year == "14" else 0
     for (kind, _, part), obj in zip(originals, objects, strict=True):
         if kind == "head":
-            reference_uvs, indices = correspondence
-            try:
-                mask = neck_weights(reference_uvs)
-            except ValueError:
-                # A custom reference may have edited neck UVs.
-                weights = neck_weights(part.channels["t0"])
-            else:
-                weights = [mask[j] for j in indices]
+            weights = [mask[j] for j in indices]
         else:
             weights = [1] * len(part.positions)
         for i, ((x, y, z), weight) in enumerate(zip(part.positions, weights, strict=True)):
@@ -200,6 +209,15 @@ def align_legacy(originals, objects, year, correspondence):
             obj.data.vertices[i].co = tuple(v + weight*(SCALE-1)*(v-center)
                                             for v, center in zip(translated, PIVOT))
         obj.data.update()
+
+
+def prepare_uvs(mesh):
+    layers = mesh.uv_layers
+    layers[0].name = "UVChannel0"
+    if len(layers) == 1:
+        layers.new(name="UVChannel1", do_init=True)
+    else:
+        layers[1].name = "UVChannel1"
 
 
 def prepare_eyes(mesh, year):
@@ -242,32 +260,45 @@ def export_group(path, rig, objects):
 
 def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEAREST",
             hairlod_path=None, year="AUTO", model_offset=(0, 0, 0), *,
-            export_dds=True, face_textures=None, hair_textures=None, notes=None):
+            export_dds=True, face_textures=None, hair_textures=None, notes=None,
+            sources=None, player=None):
     if hair_mode not in {item[0] for item in HAIR_MODES}:
         raise ValueError(f"Unknown hair transfer mode: {hair_mode}")
     output = Path(output)
     groups = {"head": [], "hair": [], "haircap": []}
-    head_path, hair_path = Path(head_path), Path(hair_path)
-    tokens = head_path.stem.split("_")
-    if len(tokens) < 2 or not tokens[1].isdigit():
-        raise ValueError("Expected head_ID_0.rx3")
-    player = tokens[1]
+    player = player or player_id(Path(head_path))
+    if not player.isdigit():
+        raise ValueError("Enter a numeric player ID")
+    # Explicit plans are authoritative, including intentionally removed RX3 members.
+    if sources is None:
+        sources = {"head": head_path}
+        if hair_path:
+            path = Path(hair_path)
+            if path.suffix.lower() == ".rx3":
+                hair = parse(path.read_bytes(), hair=True)
+                if len(hair) not in (1, 2):
+                    raise ValueError("Expected haircap with optional hair in hair RX3")
+                sources["haircap"] = path
+                if len(hair) == 2:
+                    sources["hair"] = path
+            else:
+                sources["hair"] = path
+            if not hairlod_path:
+                try:
+                    hairlod_path = hairlod_file(path, None)
+                except FileNotFoundError:
+                    pass
+        if hairlod_path:
+            sources["hairlod"] = hairlod_path
+        if export_dds:
+            for kind, explicit, model in (("face", face_textures, head_path),
+                                          ("hair", hair_textures, hair_path or head_path)):
+                path = explicit or find_texture(model, player, kind)
+                if path:
+                    sources.update({key: value.path for key, value in inspect_file(Path(path)).items()})
     dds, texture_status = {}, ""
     if export_dds:
-        face_file = face_textures or find_texture(head_path, player, "face")
-        hair_file = hair_textures or find_texture(hair_path, player, "hair")
-        dds, texture_status = convert_textures(face_file, hair_file)
-        if not dds:
-            texture_status = "No texture RX3 found"
-        elif not face_file:
-            texture_status += " / No face textures"
-        elif not hair_file:
-            texture_status += " / No hair textures"
-    head_part, eyes = parse(head_path.read_bytes())
-    hair = parse(hair_path.read_bytes(), hair=True)
-    if len(hair) not in (1, 2):
-        raise ValueError("Expected haircap with optional hair in hair RX3")
-    lod, = parse(hairlod_file(hair_path, hairlod_path).read_bytes(), hair=True)
+        dds, texture_status = render_maps(load_maps(sources), required=True)
     before = set(bpy.data.objects)
     bpy.ops.wm.fbx_import(filepath=str(reference))
     imported = set(bpy.data.objects)-before
@@ -278,18 +309,18 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
     rig = ref.find_armature()
     if not rig or not ref.vertex_groups or "Head" not in rig.data.bones:
         raise ValueError("Missing FC 26 armature, Head bone or weights")
+    levels = reference_lods(candidates, ref, rig)
+    parts, reference_eyes = model_parts(sources, ref, imported)
     for obj in imported:
         if obj.type == "MESH":
             obj.name = "Reference_" + obj.name
             obj.data.name = "Reference_" + obj.data.name
 
-    # Build and smooth every RX3 mesh before any projection, binding or reduction.
-    originals = [("head", 0, head_part), ("eyes", 0, eyes)]
-    if len(hair) == 2:
-        originals.append(("hair", 0, hair[0]))
-    originals.extend([("hairlod", len(hair)-1, lod), ("haircap", 0, hair[-1])])
+    originals = [(kind, int(kind == "hairlod" and "hair" in parts), parts[kind])
+                 for kind in ("head", "eyes", "hair", "hairlod", "haircap") if kind in parts]
     if year == "AUTO":
-        year = source_year(head_part, eyes)
+        year = (source_year(parts["head"], parts["eyes"]) if
+                str(sources.get("head", "")).lower().endswith(".rx3") else "FC")
     names = {}
     for kind, level, part in originals:
         name = fc_name(player, kind, level)
@@ -299,29 +330,47 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
         names[obj] = name
 
     head = next(iter(names))
-    correspondence = bind(head, ref)
-    align_legacy(originals, names, year, correspondence)
+    reference_uvs, indices = bind(head, ref)
+    if sources.get("head"):
+        mask = matched_weights(reference_uvs, indices, parts["head"].channels["t0"])
+    else:
+        # A texture-only job already uses the selected reference at every level.
+        mask = [0.0] * len(reference_uvs)
+    aligned = [(row, obj) for row, obj in zip(originals, names)
+               if not (row[0] == "eyes" and reference_eyes)]
+    align_legacy([row for row, _ in aligned], [obj for _, obj in aligned], year, indices, mask)
+    fit_neck(head, ref, indices, mask)
+    native = head_lods(head, ref, indices, mask, levels)
+    if "haircap" not in parts:
+        cap = scalp_part(head)
+        name = fc_name(player, "haircap", 0)
+        obj = bpy.data.objects.new(name, bpy.data.meshes.new(name))
+        bpy.context.collection.objects.link(obj)
+        populate(obj, cap)
+        originals.append(("haircap", 0, cap))
+        names[obj] = name
+
     for (kind, level, _), obj in zip(originals, list(names), strict=True):
         file = {"eyes": "head", "hairlod": "hair"}.get(kind, kind)
         if kind == "eyes":
-            prepare_eyes(obj.data, year)
+            if year != "FC" and not reference_eyes:
+                prepare_eyes(obj.data, year)
             obj.vertex_groups.new(name="Head").add(list(range(len(obj.data.vertices))), 1, "REPLACE")
         elif kind != "head":
             transfer_hair(head, obj, hair_mode)
             obj.data.color_attributes.new(name="VColor1", type="BYTE_COLOR", domain="CORNER")
-        layers = obj.data.uv_layers
-        layers[0].name = "UVChannel0"
-        if len(layers) == 1:
-            layers.new(name="UVChannel1", do_init=True)
-        else:
-            layers[1].name = "UVChannel1"
+        prepare_uvs(obj.data)
         groups[file].append(obj)
         targets = {"head": (1410, 636), "eyes": (32,)}.get(kind, ())
         for index, triangles in enumerate(targets, 1):
-            reduced = obj.copy()
-            reduced.data = obj.data.copy()
-            bpy.context.collection.objects.link(reduced)
-            reduce_mesh(reduced, triangles)
+            if kind == "head" and index in native:
+                reduced = native[index]
+                prepare_uvs(reduced.data)
+            else:
+                reduced = obj.copy()
+                reduced.data = obj.data.copy()
+                bpy.context.collection.objects.link(reduced)
+                reduce_mesh(reduced, triangles)
             names[reduced] = fc_name(player, kind, index)
             groups[file].append(reduced)
 
@@ -348,7 +397,8 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
                 block.name = name
                 if block.name != name:
                     raise ValueError(f"Cannot assign FBX name {name}")
-        with export_paths(output, player, dds) as paths:
+        groups = {k: v for k, v in groups.items() if v}
+        with export_paths(output, player, dds, groups) as paths:
             for file, objects in groups.items():
                 export_group(paths[file], rig, objects)
             for role, data in dds.items():
@@ -358,6 +408,12 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
             block.rename(name, mode="ALWAYS")
     target = f"{player}/{paths['head'].parent.name}"
     status = f"{target} / {texture_status}" if texture_status else target
+    if len(native) < 2:
+        status += " / Simplified missing head LODs"
+    if not sources.get("head"):
+        status += " / Reference head"
+    if not sources.get("haircap"):
+        status += " / Generated haircap"
     print(f"RX3 {status}")
     if notes is not None:
         notes.append(status)
@@ -370,15 +426,16 @@ class RX3_OT_convert(bpy.types.Operator):
     bl_description = "Convert one player"
     bl_options = {"UNDO", "INTERNAL"}
 
-    head: bpy.props.StringProperty(name="Head RX3", subtype="FILE_PATH")
-    hair: bpy.props.StringProperty(name="Hair RX3", subtype="FILE_PATH")
+    use_sources: bpy.props.BoolProperty(name="Use Source files", default=False, options={"SKIP_SAVE"})
+    head: bpy.props.StringProperty(name="Head model", subtype="FILE_PATH")
+    hair: bpy.props.StringProperty(name="Hair model", subtype="FILE_PATH")
     hairlod: bpy.props.StringProperty(name="Hair LOD RX3 (auto if empty)", subtype="FILE_PATH")
     export_dds: bpy.props.BoolProperty(name="Export DDS textures", default=True)
     face_textures: bpy.props.StringProperty(name="Face textures RX3 (auto)", subtype="FILE_PATH")
     hair_textures: bpy.props.StringProperty(name="Hair textures RX3 (auto)", subtype="FILE_PATH")
     year: bpy.props.EnumProperty(name="Source game", items=[
         ("AUTO", "Auto (RX3 layout)", ""), ("14", "FIFA 14", ""),
-        ("15", "FIFA 15", ""), ("16", "FIFA 16", "")])
+        ("15", "FIFA 15", ""), ("16", "FIFA 16", ""), ("FC", "FC 26", "")])
     model_offset: bpy.props.FloatVectorProperty(name="Model XYZ offset", size=3, precision=5)
     use_default: bpy.props.BoolProperty(name="Default", default=True)
     reference: bpy.props.StringProperty(name="FC 26 Head FBX", subtype="FILE_PATH")
@@ -387,10 +444,15 @@ class RX3_OT_convert(bpy.types.Operator):
 
     def draw(self, context):
         from .sidebar import draw_reference
-        for key in ("head", "hair", "hairlod", "year"):
-            self.layout.prop(self, key)
+        from .source_ui import active_job
+        job = active_job(context.scene.rx3_settings)
+        if job is not None:
+            self.layout.prop(self, "use_sources", text=f"Use Source files for {job.name}")
+        if not self.use_sources:
+            for key in ("head", "hair", "hairlod", "year"):
+                self.layout.prop(self, key)
         self.layout.prop(self, "export_dds")
-        if self.export_dds:
+        if self.export_dds and not self.use_sources:
             self.layout.prop(self, "face_textures")
             self.layout.prop(self, "hair_textures")
         draw_reference(self.layout.box(), self)
@@ -399,22 +461,29 @@ class RX3_OT_convert(bpy.types.Operator):
         self.layout.prop(self, "output")
 
     def invoke(self, context, event):
-        self.export_dds = context.scene.rx3_settings.export_dds
+        from .source_ui import active_job
+        settings = context.scene.rx3_settings
+        self.use_sources = active_job(settings) is not None
+        for key in ("export_dds", "hair_mode", "model_offset", "use_default", "reference", "output"):
+            setattr(self, key, getattr(settings, key))
         return context.window_manager.invoke_props_dialog(self, width=600)
 
     def execute(self, context):
         from .sidebar import default_path
+        from .source_ui import active_job, plan
+        job = active_job(context.scene.rx3_settings) if self.use_sources else None
         ref = default_path() if self.use_default and not (self.properties.is_property_set("reference")
               and not self.properties.is_property_set("use_default")) else self.reference
-        if not all((self.head, self.hair, ref, self.output)):
-            self.report({"ERROR"}, "Select all files and an output directory")
+        if not (ref and self.output and (job is not None if self.use_sources else self.head)):
+            self.report({"ERROR"}, "Select a player or head, a reference and an output directory")
             return {"CANCELLED"}
         before = set(bpy.data.objects)
         notes = []
         try:
             result = convert(*(bpy.path.abspath(p) for p in
                                (self.head, self.hair, str(ref), self.output)),
-                             hair_mode=self.hair_mode, year=self.year,
+                             hair_mode=self.hair_mode, year=job.game if job else self.year,
+                             sources=plan(job) if job else None, player=job.name if job else None,
                              hairlod_path=bpy.path.abspath(self.hairlod) if self.hairlod else None,
                              model_offset=self.model_offset, export_dds=self.export_dds,
                              face_textures=bpy.path.abspath(self.face_textures) if self.face_textures else None,
@@ -433,5 +502,5 @@ class RX3_OT_convert(bpy.types.Operator):
         for obj in result:
             obj.select_set(True)
         context.view_layer.objects.active = result[0]
-        self.report({"INFO"}, " / ".join([f"Exported {len(result)} meshes in 3 FBX files", *notes]))
+        self.report({"INFO"}, " / ".join([f"Exported {len(result)} meshes", *notes]))
         return {"FINISHED"}

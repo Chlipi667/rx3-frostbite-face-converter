@@ -1,8 +1,8 @@
 bl_info = {
     "name": "RX3 Frostbite Face Converter",
     "author": "Chliper",
-    "description": "Convert FIFA RX3 models and textures to FC 26 FBX and DDS with support for edited head UVs",
-    "version": (0, 11, 2),
+    "description": "Convert faces and textures with FC 26 reference necks and head LODs",
+    "version": (0, 13, 0),
     "blender": (5, 2, 0),
     "location": "3D Viewport > Sidebar > RX3 Frostbite Face Converter",
     "category": "Import-Export",
@@ -20,8 +20,9 @@ def register():
     # Reload dependencies first so the registered operators use the installed code.
     import importlib
     import sys
-    for name in ("reader", "neck", "neck_match", "uv_match", "files", "importer",
-                 "dds", "texture_rx3", "textures", "convert", "sidebar"):
+    for name in ("reader", "neck", "neck_match", "uv_patch", "uv_match", "files", "importer",
+                 "dds", "texture_rx3", "images", "textures", "sources", "models", "reconstruct",
+                 "convert", "source_ui", "sidebar"):
         module = sys.modules.get(f"{__package__}.{name}")
         if module is not None:
             importlib.reload(module)

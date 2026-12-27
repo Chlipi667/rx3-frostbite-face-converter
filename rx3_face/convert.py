@@ -1,5 +1,6 @@
 """FC 26 multi-LOD conversion. Input objects are in rest pose."""
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from math import dist
 from pathlib import Path
 import bpy
@@ -7,8 +8,9 @@ from mathutils import Matrix
 from mathutils.kdtree import KDTree
 from .importer import populate, hairlod_file, fc_name
 from . import VERSION
-from .models import model_parts, scalp_part
-from .reader import parse
+from .models import eye_templates, model_parts, scalp_part
+from .eyes import fit_eyes
+from .reader import Part, parse, source_year
 from .sources import inspect_file, player_id
 from .files import export_paths, find_texture
 from .textures import load_maps, render_maps
@@ -185,29 +187,43 @@ def transfer_hair(head, obj, mode):
         raise ValueError("Missing hair weights after interpolation")
 
 
-def source_year(head, eyes):
-    if "t1" in eyes.channels:
-        return "16"
-    if head.bone_index_format == "4u8":
-        return "14"
-    if head.bone_index_format == "4u16":
-        return "15"
-    raise ValueError("Cannot detect FIFA edition. Select Source game manually.")
+def aligned_position(point, year, weight=1):
+    if year in ("16", "FC"):
+        return point
+    shift = -.02787 if year == "14" else 0
+    x, y, z = point
+    return tuple(v + weight*(SCALE-1)*(v-center)
+                 for v, center in zip((x, y+shift, z), PIVOT))
+
+
+def converted_eyes(source, source_low, imported, rig, year, *, reference_low=False):
+    templates, default_eyes = eye_templates(imported, rig)
+    if source and year in ("14", "15") and len(source.faces) != 320:
+        source = Part([aligned_position(p, year) for p in source.positions],
+                      source.faces, source.channels)
+    high, low = fit_eyes(source, source_low, templates, year)
+    if reference_low:
+        # Frostbite LOD 001 has its own rest position, independent of LOD 000.
+        low = templates[1]
+    return high, low, default_eyes
+
+
+def weight_eyes(obj):
+    obj.vertex_groups.new(name="Head").add(list(range(len(obj.data.vertices))), 1, "REPLACE")
 
 
 def align_legacy(originals, objects, year, indices, mask):
     if year in ("16", "FC"):
         return
-    shift = -.02787 if year == "14" else 0
     for (kind, _, part), obj in zip(originals, objects, strict=True):
+        if kind == "eyes":
+            continue  # Both eye levels already use unscaled FC 26 geometry.
         if kind == "head":
             weights = [mask[j] for j in indices]
         else:
             weights = [1] * len(part.positions)
-        for i, ((x, y, z), weight) in enumerate(zip(part.positions, weights, strict=True)):
-            translated = (x, y+shift, z)
-            obj.data.vertices[i].co = tuple(v + weight*(SCALE-1)*(v-center)
-                                            for v, center in zip(translated, PIVOT))
+        for i, (point, weight) in enumerate(zip(part.positions, weights, strict=True)):
+            obj.data.vertices[i].co = aligned_position(point, year, weight)
         obj.data.update()
 
 
@@ -218,13 +234,6 @@ def prepare_uvs(mesh):
         layers.new(name="UVChannel1", do_init=True)
     else:
         layers[1].name = "UVChannel1"
-
-
-def prepare_eyes(mesh, year):
-    factor = {"14": 1.66667, "15": 1.66667, "16": .75}[year]
-    for item in mesh.uv_layers[0].uv:
-        u, v = item.vector
-        item.vector = (.5 + (u-.5)*factor, .5 + (v-.5)*factor)
 
 
 def reduce_mesh(obj, triangles):
@@ -243,6 +252,26 @@ def reduce_mesh(obj, triangles):
             raise ValueError("Missing weights after LOD reduction")
         for group in vertex.groups:
             group.weight /= total
+
+
+@contextmanager
+def export_names(names):
+    # Temporarily free exact FBX names when the same player is already in the scene.
+    occupied = []
+    try:
+        for obj, name in names.items():
+            for block, blocks in ((obj, bpy.data.objects), (obj.data, bpy.data.meshes)):
+                existing = blocks.get(name)
+                if existing and existing != block:
+                    occupied.append((existing, name))
+                    existing.name = "RX3_previous"
+                block.name = name
+                if block.name != name:
+                    raise ValueError(f"Cannot assign FBX name {name}")
+        yield
+    finally:
+        for block, name in occupied:
+            block.rename(name, mode="ALWAYS")
 
 
 def export_group(path, rig, objects):
@@ -310,17 +339,20 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
     if not rig or not ref.vertex_groups or "Head" not in rig.data.bones:
         raise ValueError("Missing FC 26 armature, Head bone or weights")
     levels = reference_lods(candidates, ref, rig)
-    parts, reference_eyes = model_parts(sources, ref, imported)
+    parts = model_parts(sources, ref)
+    if year == "AUTO":
+        year = (source_year(parts["head"], parts["eyes"]) if
+                str(sources.get("head", "")).lower().endswith(".rx3") else "FC")
+    high, low, default_eyes = converted_eyes(parts.get("eyes"), parts.get("eyes_low"),
+                                             imported, rig, year)
     for obj in imported:
         if obj.type == "MESH":
             obj.name = "Reference_" + obj.name
             obj.data.name = "Reference_" + obj.data.name
 
-    originals = [(kind, int(kind == "hairlod" and "hair" in parts), parts[kind])
-                 for kind in ("head", "eyes", "hair", "hairlod", "haircap") if kind in parts]
-    if year == "AUTO":
-        year = (source_year(parts["head"], parts["eyes"]) if
-                str(sources.get("head", "")).lower().endswith(".rx3") else "FC")
+    originals = [("head", 0, parts["head"]), ("eyes", 0, high), ("eyes", 1, low)]
+    originals.extend((kind, int(kind == "hairlod" and "hair" in parts), parts[kind])
+                     for kind in ("hair", "hairlod", "haircap") if kind in parts)
     names = {}
     for kind, level, part in originals:
         name = fc_name(player, kind, level)
@@ -336,9 +368,7 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
     else:
         # A texture-only job already uses the selected reference at every level.
         mask = [0.0] * len(reference_uvs)
-    aligned = [(row, obj) for row, obj in zip(originals, names)
-               if not (row[0] == "eyes" and reference_eyes)]
-    align_legacy([row for row, _ in aligned], [obj for _, obj in aligned], year, indices, mask)
+    align_legacy(originals, names, year, indices, mask)
     fit_neck(head, ref, indices, mask)
     native = head_lods(head, ref, indices, mask, levels)
     if "haircap" not in parts:
@@ -353,15 +383,13 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
     for (kind, level, _), obj in zip(originals, list(names), strict=True):
         file = {"eyes": "head", "hairlod": "hair"}.get(kind, kind)
         if kind == "eyes":
-            if year != "FC" and not reference_eyes:
-                prepare_eyes(obj.data, year)
-            obj.vertex_groups.new(name="Head").add(list(range(len(obj.data.vertices))), 1, "REPLACE")
+            weight_eyes(obj)
         elif kind != "head":
             transfer_hair(head, obj, hair_mode)
             obj.data.color_attributes.new(name="VColor1", type="BYTE_COLOR", domain="CORNER")
         prepare_uvs(obj.data)
         groups[file].append(obj)
-        targets = {"head": (1410, 636), "eyes": (32,)}.get(kind, ())
+        targets = (1410, 636) if kind == "head" else ()
         for index, triangles in enumerate(targets, 1):
             if kind == "head" and index in native:
                 reduced = native[index]
@@ -385,31 +413,19 @@ def convert(head_path, hair_path, reference, output, hair_mode="POLYINTERP_NEARE
             obj.data.transform(translation)
             obj.data.update()
 
-    # Temporarily free exact FBX names when the same player is already in the scene.
-    occupied = []
-    try:
-        for obj, name in names.items():
-            for block, blocks in ((obj, bpy.data.objects), (obj.data, bpy.data.meshes)):
-                existing = blocks.get(name)
-                if existing and existing != block:
-                    occupied.append((existing, name))
-                    existing.name = "RX3_previous"
-                block.name = name
-                if block.name != name:
-                    raise ValueError(f"Cannot assign FBX name {name}")
+    with export_names(names):
         groups = {k: v for k, v in groups.items() if v}
         with export_paths(output, player, dds, groups) as paths:
             for file, objects in groups.items():
                 export_group(paths[file], rig, objects)
             for role, data in dds.items():
                 paths[role].write_bytes(data)
-    finally:
-        for block, name in occupied:
-            block.rename(name, mode="ALWAYS")
     target = f"{player}/{paths['head'].parent.name}"
     status = f"{target} / {texture_status}" if texture_status else target
     if len(native) < 2:
         status += " / Simplified missing head LODs"
+    if default_eyes:
+        status += " / Bundled FC 26 eyes"
     if not sources.get("head"):
         status += " / Reference head"
     if not sources.get("haircap"):

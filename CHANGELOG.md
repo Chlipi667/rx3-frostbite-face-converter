@@ -2,6 +2,37 @@
 
 Each release lists changes since the previous tag. Empty categories are omitted. The first two versions were reconstructed from development history.
 
+## v0.15.3
+
+### Added
+
+- **Converter** and **Tools** tabs in the Blender sidebar. Switch between them without losing the player queue or export settings. Each tool works independently and has a shortcut to its last output folder.
+- **Specmask Generator** creates a BC4_UNORM DDS from a face color image or a face texture RX3, even if the RX3 already contains a specmask.
+- **Coeff Mask Generator** replaces the coeff alpha channel with a High Pass mask from hair color, including RGB detail behind transparent pixels. Use two images or a hair texture RX3 containing both maps. The BC7_UNORM output keeps the RGB channel order of loose files by default. **Legacy coeff RGB** applies the older FIFA channel conversion, which is automatic for RX3. Both texture tools include mipmaps and save numbered copies beside the inputs to protect existing files.
+- **Eye Converter → Head FBX** updates one or more complete FIFA 17 to FC 25 heads for the next step in FIFER. Select the FBXs directly. The tool detects the player and eye LODs, preserves the head meshes, weights, UVs and skeleton, and saves each complete FBX under its original filename in a sibling `converted` folder. Repeat exports use `converted/var_1`, `var_2` and so on. Invalid files are reported individually so other players can still export.
+- **Other file** accepts RX3, FBX, OBJ, GLB and glTF inputs, including loose eyes. **Scene** updates the visible or selected pair, keeps hidden originals and supports Undo. A detailed pair is sufficient. **Only Import .rx3** records the source edition for automatic alignment in Scene mode.
+
+### Changed
+
+- The full converter and Eye Converter now fit native FC 26 eye meshes to the iris position and size measured separately for each eye. The 3D surfaces keep their original scale. LOD 000 uses player-specific UVChannel0 adjustments, the FC 26 UV tile layout and the reference UVChannel1. Both eye LODs have two UV maps and a single `Head` weight of 1.0 per vertex.
+- Compatible FC 26 eye pairs pass through unchanged. Previously converted heads with legacy eyes can be processed again in their existing Frostbite coordinates. If a custom reference lacks a complete eye pair, the tool uses the bundled FC 26 eyes and reports the substitution.
+- Folder scans skip generated eye FBXs and heads under `converted`. Original coeff files take priority over generated masked copies.
+
+### Fixed
+
+- Original FIFA 17–19 eyes now use the correct UV scale. Detection distinguishes the original 11 × 6 UV grid from previously scaled exports to avoid undersized irises.
+- Explicit LOD names take priority over triangle counts, including two equally detailed eye meshes and older material suffixes. Opening the same player in Blender no longer changes the incoming LOD numbers. Unbound eyes can reuse the head's armature.
+- When a Frostbite head lacks eye LOD 001, the tool uses the lower reference mesh at its own rest position. Only the bundled fallback receives a correction to its central UV islands. Compatible supplied lower levels and custom references retain their maps.
+- Modded eyes with a shortened UV island can use a smaller symmetric measurement on the affected axis. The iris center stays fixed. Missing UV coverage and overlapping triangles with conflicting 3D positions now produce distinct errors. Ambiguous fits still stop safely.
+
+### Removed
+
+- Fixed eye UV multipliers, duplication of the legacy UV layer for missing eye maps and decimation of the legacy mesh to produce eye LOD 001.
+
+### Tests
+
+- Added reimport checks for eye geometry, UVs, rigging, full head preservation and repeated exports, plus tests for standalone masks, missing LODs, clipped UVs and ambiguous overlaps. The Fabiański comparison records per-eye position and size measurements for FIFA 17 to FC 25 against FC 26 in CSV. See [validation results](VALIDATION.md).
+
 ## v0.13.0
 
 ### Added

@@ -3,7 +3,7 @@ from pathlib import Path
 import bpy
 from bpy_extras.io_utils import ImportHelper
 
-from .reader import parse
+from .reader import parse, source_year
 
 
 def hairlod_file(hair, explicit):
@@ -21,7 +21,7 @@ def fc_name(player, kind, level):
     return f"{kind}_mat:{file}_{player}_0_0_mesh_lod.{level:03d}"
 
 
-def raw_parts(paths, strip, include_lod):
+def raw_parts(paths, strip, include_lod, *, eye_years=None):
     sources = dict.fromkeys(paths)
     if include_lod:
         for path in paths:
@@ -47,6 +47,11 @@ def raw_parts(paths, strip, include_lod):
                     level = int(any(p.name.lower() == main and len(items) == 2
                                     for p, items in parsed.items()))
                 name = fc_name(fields[1], roles[i], level)
+            if eye_years is not None and kind == "head" and i == 1:
+                try:
+                    eye_years[name] = source_year(parts[0], part)
+                except ValueError:
+                    pass  # Raw import also supports models of unknown edition.
             yield name, part
 
 
@@ -81,14 +86,16 @@ class IMPORT_SCENE_OT_rx3_face(bpy.types.Operator, ImportHelper):
     def execute(self, context):
         path = Path(self.filepath)
         paths = [path.parent / f.name for f in self.files] or [path]
-        objects, meshes = [], []
+        objects, meshes, eye_years = [], [], {}
         try:
-            for name, part in raw_parts(paths, self.strip, self.include_lod):
+            for name, part in raw_parts(paths, self.strip, self.include_lod, eye_years=eye_years):
                 mesh = bpy.data.meshes.new(name)
                 meshes.append(mesh)
                 obj = bpy.data.objects.new(name, mesh)
                 objects.append(obj)
                 populate(obj, part)
+                if name in eye_years:
+                    obj["rx3_eye_year"] = eye_years[name]
             for obj in objects:
                 context.collection.objects.link(obj)
         except Exception as error:

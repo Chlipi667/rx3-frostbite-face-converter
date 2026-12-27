@@ -151,8 +151,12 @@ def scan_sources(root):
         ext = path.suffix.lower()
         if ext not in IMAGES | MODELS | {".rx3"} or not path.is_file():
             continue
+        # A converted head keeps the input's exact name. Avoid scanning it twice.
+        if ext == ".fbx" and "converted" in (p.lower() for p in path.parent.relative_to(root).parts):
+            continue
         name = _stem(path)
-        if name.startswith(("eyes", "basehead", "reference")):
+        if (name.startswith(("eyes", "basehead", "reference"))
+                or ext == ".fbx" and re.search(r"_eyes_fc26(_\d+)?$", name)):
             continue
         guessed = guess_role(path)
         if not guessed and not (ext == ".rx3" and path.parent.name.lower() in {"face", "faces"}):
@@ -184,7 +188,8 @@ def scan_sources(root):
                     items = {role: Source(str(path), issue=str(exc))}
                 for role, item in items.items():
                     # A loose replacement can override just one RX3 member.
-                    rank = (bool(player_id(path)), path.suffix.lower() != ".rx3",
+                    masked_copy = role == "coeff" and re.search(r"_masked(_\d+)?$", _stem(path))
+                    rank = (bool(player_id(path)), not masked_copy, path.suffix.lower() != ".rx3",
                             path.parent.name.lower() in FOLDERS, "bump" not in _stem(path))
                     ranked[role].append((rank, item))
             result = {}

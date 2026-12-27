@@ -1,3 +1,91 @@
+# Validation for v0.15.3
+
+The release passed 74 unit tests on both Blender Python 5.2.2 LTS and 5.3.1. The installer passed clean installation, restart, recovery with a leftover legacy folder and upgrades from v0.13.0 and the v0.15.3 test build. Switching tabs preserved the scanned queue. The tools ran with an empty output directory setting and were unavailable during batch conversion.
+
+The nine FIFA 17 to FC 25 comparisons produced the same measurement CSVs as the final test build with both references. The full RX3 batch of 15 players and variants retained identical positions, weights and UVs across 45 FBXs and byte-identical contents across 60 DDS files compared with that build. The [README](README.md#development-and-validation) lists the commands. Test player files are excluded from the repository.
+
+## Standalone tools
+
+| Test | Result |
+| --- | --- |
+| Specmask from face color | The RX3, loose DDS and PNG tests produced BC4_UNORM with mipmaps. The loose results matched the shared generator byte for byte. |
+| Coeff from hair color and coeff | On the supplied 164994 DDS files, the mean absolute difference between the calculated High Pass mask and the decoded BC7 alpha was 1.03 out of 255. All three RGB channels had mean absolute errors below 1. |
+| Output protection | Repeated writes created numbered files and preserved earlier results. Simulated export failure removed the partial copy. |
+| Eye Converter on 15 head RX3s | Three Fabiański editions and 12 modified heads produced exactly the same reimported eye positions and UVs as the full converter. |
+| Eye Converter on 15 older FBXs | The v0.13 head files retained their three head LODs. Eye positions differed from the corresponding full RX3 conversions by less than 0.0003 mm per axis. The maximum absolute UV difference was below 0.000007. |
+| Head preservation | Reimporting the updated 176264 FBX preserved head UVs and weights exactly at all three LODs. The largest head coordinate change was under 0.0004 mm. |
+| Scene and file inputs | Both modes passed for FIFA 14, 15 and 16. The tests also covered native FC 26 eyes, a missing LOD 001, standalone OBJ and GLB eyes, a custom FC 26 reference, original rig reuse, hidden backups and a conflicting object name. A hair-only FBX failed without adding objects. |
+
+## Complete head FBXs
+
+The file picker operator processed 26 complete heads. The set covered 15 earlier converter FBXs with legacy eyes, ten original Fabiański heads from FIFA 17 through FC 26 and one previously converted FC 25 head. Each test started with a copy of the input already open in the scene. The tests compared each source to a fresh import of its output in `converted`.
+
+- All supplied head LODs retained their object names, triangles and bone hierarchy. The largest change to a head coordinate was 0.000306 mm. The tolerance for weights and UV components was 0.000001.
+- All 26 outputs had exactly two eye meshes, 320 and 32 triangles, both UV channels and a single Head weight of 1.0 per vertex. Each pair used the head's skeleton.
+- Additional generated fixtures covered equally detailed LOD 000 and 001 meshes in reverse order, a missing LOD 001 and eyes with no original armature binding. The same selection included an eyes-only FBX and one missing LOD 000. The tool skipped those two and wrote all three valid heads.
+- The source files and scene selection survived. Repeating the operation kept the first result and its filename, placing the next copy in `converted/var_1`.
+
+## Fabiański from FIFA 17 to FC 25
+
+The installed add-on processed all nine original head FBXs twice, first with the bundled base head and then with Fabiański's FC 26 FBX as the custom reference. Blender's Python modules 5.2.2 LTS and 5.3.1 produced identical measurement CSVs. The original FC 26 player file supplied the comparison target for both runs.
+
+The measurements below are maximum absolute errors across the two eyes using **Default**. The baseline is the first development build with the complete head file picker, before the FIFA 17–19 and missing LOD corrections. Each size error is the larger of the horizontal and vertical span errors. The center error is a 3D distance. All measurements are in millimeters, rounded to four decimal places.
+
+| Source | Eye LOD | UV radius | Baseline size error | v0.15.3 size error | Baseline center error | v0.15.3 center error |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| FIFA 17–19 | 000 | 0.15 | 2.7118 | 0.0030 | 0.0010 | 0.0010 |
+| FIFA 20–FC 25 | 000 | 0.15 | 0.0016 | 0.0016 | 0.0112 | 0.0112 |
+| FIFA 17–20 | 001 | 0.10 | 3.6713 | 0.0265 | 5.8220 | 0.1246 |
+| FIFA 21–FC 25 | 001 | 0.10 | 0.0000 | 0.0000 | 0.0003 | 0.0003 |
+
+### What changed
+
+- FIFA 17–19 had 132 vertices and 200 triangles. Their UVs matched the raw FIFA 16 pair. Earlier converter FBXs had already applied a 0.75 factor. The detector checks the 11 × 6 grid on UVChannel1 and the extent of UVChannel0 on each side before using source radius 0.20 for a target radius of 0.15. A heavily edited map may fall outside these checks.
+- FIFA 20–FC 25 had 198 vertices and 320 triangles on LOD 000. All positions and both UVs matched the FC 26 original after matching vertices. A different choice of diagonals changed 118 triangles, explaining the small difference in interpolated iris centers. These native surfaces were preserved.
+- FIFA 17–20 contained only the detailed level. The bundled lower mesh has its own rest position and a shorter central surface. The tool keeps its vertices and UVChannel1 intact. It scales only the central UVChannel0 islands around (0.5, 0.5) by 1.004 horizontally and 0.735 vertically. These rounded factors average the two eyes' fits at radius 0.10 against the original lower level shared by FIFA 21–FC 26. The player's custom FC 26 reference reduced the missing level's center error below 0.001 mm and retained both native UV maps.
+
+### Measurement limits
+
+The test reimports each saved FBX and independently interpolates points on UVChannel0 triangles in world space. LOD 000 uses U = −1.5 and 0.5. Both LOD 001 eye centers use U = 0.5. All use V = 0.5. The tested radii were 0.10, 0.15 and 0.20 on LOD 000, and 0.05, 0.075 and 0.10 on the smaller central island of LOD 001. Across all radii, maximum span errors with the bundled head were 0.136 mm on LOD 000 and 0.061 mm on LOD 001. The custom player reference brought both below 0.010 mm.
+
+One player supplied the calibration and test cases. The measurements describe UV samples on the meshes. They cannot establish the exact visible iris edge or blink shading without the common texture and game renderer. FIFER and in-game rendering still need manual verification.
+
+## Previously converted FC 25 head
+
+The reported head contained two identical eye LODs, each with 132 vertices, 200 triangles and two identical UV maps. Both iris centers had a unique 3D position. In Blender UV coordinates, the positive-X eye reached V = 0.625 at most. The upper sample at V = 0.65 fell outside the mesh. The previous error grouped this case with conflicting hits.
+
+The vertical measurement on that eye used a radius of 0.12 around V = 0.5 on both source and reference. The other three measurements retained radius 0.15. With the bundled reference, independent measurements on the reimported FBX produced the following results in millimeters.
+
+| Eye | Axis | UV radius | Source | Calibrated target | Export |
+| --- | --- | ---: | ---: | ---: | ---: |
+| −X | Horizontal | 0.15 | 11.28204 | 11.47090 | 11.47091 |
+| −X | Vertical | 0.15 | 10.89364 | 10.82011 | 10.82009 |
+| +X | Horizontal | 0.15 | 10.77154 | 10.94507 | 10.94509 |
+| +X | Vertical | 0.12 | 8.49973 | 8.47083 | 8.47085 |
+
+Blender Python 5.2.2 LTS and 5.3.1 produced identical measurements. With both the bundled reference and a custom FC 26 reference, the calibrated center error was below 0.001 mm. The three head LODs retained their coordinates, topology, UVs and weights, and the original 317-bone hierarchy was preserved. The output eyes used 320 and 32 triangles, two UV layers and a single Head weight of 1.0 per vertex. The reference meshes passed the rigid translation check.
+
+### Accuracy of the shorter measurement
+
+For a control, we clipped the opposite eye of the same head and each eye of the UV-normalized FIFA 17–19 Fabiański meshes to V = 0.625 in memory. At the full 0.15 radius, the fitted height changed by 0.1191 mm on the opposite eye and at most 0.0497 mm on the Fabiański controls. Center and width differences stayed below 0.001 mm. These comparisons estimate sensitivity to clipping. The missing outer sample on the reported eye has no ground truth. The common texture, blink shading and FIFER output still require visual testing.
+
+## FIFA 14–16 eye geometry and UVs
+
+The same player, Łukasz Fabiański (164835), supplied the calibration and the comparison. The tests converted FIFA 14, 15 and 16 twice each, using the bundled FC 26 base head and his own FC 26 FBX. An independent calculation on the reimported FBX measured the center of UVChannel0 on each eye at U = −1.5 or 0.5 and V = 0.5. It measured 3D spans along U and V by interpolating points on the mesh. These are geometric measurements on a calibration player. The game texture and blink shader were unavailable.
+
+| Reference | Largest center error | Largest span error at UV radius 0.15 | Largest span error at radii 0.10 and 0.20 |
+| --- | ---: | ---: | ---: |
+| Bundled FC 26 | < 0.0004 mm | < 0.0001 mm | < 0.136 mm |
+| Fabiański FC 26 | < 0.0004 mm | < 0.0001 mm | < 0.0001 mm |
+
+The old LOD 000 had 132 vertices and 200 triangles. The exported pair matches the selected FC 26 topology at both levels (198/320 and 42/32 vertices/triangles). Each eye retained its shape within 0.001 mm after FBX reimport. Its rigid translation matched between levels. UVChannel1 matched the reference on every face corner, as did both UV maps on LOD 001. All vertices carried one Head weight of 1.0.
+
+## Calibration and limits
+
+The sampling radius of 0.15 on the modern UV chart is a measurement convention. The actual texture boundary may differ. The source radii were 0.09 for FIFA 14/15 and 0.20 for FIFA 16, based on the previous UV multipliers. Each correction is the measured FC 26 center minus the aligned source center, and each scale ratio is the corresponding FC 26 span divided by the aligned source span. The FIFA 14 and 15 corrections are averaged. These values require more players for independent confirmation.
+
+Test in the game with its shared eye texture. Check both eyes in a neutral pose, through a full blink, in side view and as the LOD changes. Repeat after any downstream conversion in FIFER. The measurements cannot confirm the rendered result in FC 26 or 27.
+
 # Validation for v0.13.0
 
 ## FC 26 neck fit

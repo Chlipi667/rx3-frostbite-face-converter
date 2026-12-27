@@ -278,7 +278,7 @@ def _normal_dds(source, pixels):
     return _dds(BC5_UNORM, width, height, levels)
 
 
-def _coeff_dds(source, pixels, mask):
+def _coeff_dds(source, pixels, mask, *, keep_rgb=False):
     """Convert each supplied RGB level and keep or replace its alpha chain."""
     height, width = pixels.shape[:2]
     levels = []
@@ -288,8 +288,11 @@ def _coeff_dds(source, pixels, mask):
                             source.levels[level])
             if mask is not None:
                 mask = _half(mask[:, :, None])[:, :, 0]
-        rgba = pixels[:, :, [0, 2, 1, 3]]
-        rgba[:, :, 2] = 255
+        if keep_rgb:
+            rgba = pixels.copy()
+        else:
+            rgba = pixels[:, :, [0, 2, 1, 3]]
+            rgba[:, :, 2] = 255
         if mask is not None:
             rgba[:, :, 3] = mask
         levels.append(_encode(rgba, BC7_UNORM))
@@ -299,13 +302,13 @@ def _coeff_dds(source, pixels, mask):
     return _dds(BC7_UNORM, width, height, levels)
 
 
-def make_dds(role, pixels, source=None, *, coeff_mask=None):
+def make_dds(role, pixels, source=None, *, coeff_mask=None, keep_coeff_rgb=False):
     """Keep compatible blocks verbatim. Complete missing mips down to 1x1."""
     fmt = FORMATS[role]
     if fmt == BC5_UNORM:
         return _normal_dds(source, pixels)
     if fmt == BC7_UNORM:
-        return _coeff_dds(source, pixels, coeff_mask)
+        return _coeff_dds(source, pixels, coeff_mask, keep_rgb=keep_coeff_rgb)
     height, width = pixels.shape[:2]
     levels = []
     if fmt == BC4_UNORM and source is not None and source.fmt == 4:

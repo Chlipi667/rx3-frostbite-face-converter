@@ -5,13 +5,22 @@ import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatVectorProperty,
                        IntProperty, PointerProperty, StringProperty)
 from .convert import HAIR_MODES, convert
+from .models import temporary_data
 from .sources import scan_sources
-from . import source_ui
+from . import source_ui, tools_ui
 
 TITLE = "RX3 Frostbite Face Converter"
 
 
 HELP = {
+    "Specmask Generator": "Choose a face color image or face RX3. Save a BC4 specmask beside it. "
+                          "Existing files are kept.",
+    "Coeff Mask Generator": "Use hair color RGB to replace coeff alpha with a High Pass mask in a "
+                            "new BC7 DDS. Choose both files or a single hair RX3. RX3 channels "
+                            "are converted automatically.",
+    "Eye Converter": "For FIFA 17 to FC 25, choose complete head FBXs. Both eye LODs are fitted "
+                     "automatically. Open the converted folder to use the updated heads in FIFER. "
+                     "Use Other file for loose eyes or Scene to work on visible meshes.",
     "Source models": "Select a folder with RX3 assets, loose textures or models. Review the detected players below.",
     "Source files": "Each output is followed by its source folder. Select a row to replace or remove one input. Choose a role before adding an unrecognized file. A wrench marks generated outputs.",
     "FC 26 reference": 'Select FC 26 basehead to be used for conversion. "Default" uses FC 26 basehead provided with the tool.',
@@ -82,6 +91,10 @@ def invalidate(settings, context):
 
 
 class RX3Settings(bpy.types.PropertyGroup):
+    tab: EnumProperty(name="Workspace", items=[
+        ("CONVERTER", "Converter", "Convert players and their textures"),
+        ("TOOLS", "Tools", "Generate masks or convert eyes separately")], default="CONVERTER")
+    tools: PointerProperty(type=tools_ui.RX3Tools)
     source: StringProperty(name="Source folder", subtype="DIR_PATH", update=invalidate)
     output: StringProperty(name="Output directory", subtype="DIR_PATH")
     export_dds: BoolProperty(name="Export DDS textures", default=True,
@@ -133,23 +146,11 @@ class RX3_OT_scan(bpy.types.Operator):
 
 
 def export_job(context, job, reference, output, mode, offset, export_dds):
-    # Only remove data created by this synchronous conversion.
-    pools = (bpy.data.objects, bpy.data.meshes, bpy.data.armatures, bpy.data.actions,
-             bpy.data.materials, bpy.data.images, bpy.data.collections)
-    before = [set(pool) for pool in pools]
-    active, selected = context.view_layer.objects.active, list(context.selected_objects)
-    try:
+    with temporary_data(context):
         notes = []
         convert(job.head, job.hair, reference, output, mode, job.hairlod, job.game, offset,
                 export_dds=export_dds, notes=notes, sources=source_ui.plan(job), player=job.name)
         job.detail = " / ".join(notes)
-    finally:
-        created = [item for pool, old in zip(pools, before) for item in pool if item not in old]
-        if created:
-            bpy.data.batch_remove(ids=created)
-        for obj in selected:
-            obj.select_set(True)
-        context.view_layer.objects.active = active
 
 
 class RX3_OT_batch(bpy.types.Operator):
@@ -242,6 +243,12 @@ class RX3_PT_converter(bpy.types.Panel):
         layout = self.layout
         col = layout.column()
         col.enabled = not s.running
+        tabs = col.row(align=True)
+        tabs.scale_y = 1.2
+        tabs.prop(s, "tab", expand=True)
+        if s.tab == "TOOLS":
+            tools_ui.draw(col, context, s.tools)
+            return
         box = col.box()
         section_header(box, "Source models", "MESH_DATA")
         box.prop(s, "source", text="")
@@ -278,7 +285,8 @@ class RX3_PT_converter(bpy.types.Panel):
             layout.label(text="Esc stops after this player")
 
 
-CLASSES = (*source_ui.CLASSES, RX3_OT_info, RX3Job, RX3Settings, RX3_UL_jobs, RX3_OT_scan, RX3_OT_batch, RX3_PT_converter)
+CLASSES = (*source_ui.CLASSES, *tools_ui.CLASSES, RX3_OT_info, RX3Job, RX3Settings,
+           RX3_UL_jobs, RX3_OT_scan, RX3_OT_batch, RX3_PT_converter)
 
 
 def register():

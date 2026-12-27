@@ -1,10 +1,10 @@
-# RX3 Frostbite Face Converter v0.13.0
+# RX3 Frostbite Face Converter v0.15.3
 
 Convert FIFA 14, 15 and 16 PC player models and textures into rigged FC 26 FBX files and DDS maps in Blender 5.2 or 5.3. Process one player or scan a folder for a batch.
 
-**[Download RX3_Face_Importer.zip](https://github.com/Chlipi667/rx3-frostbite-face-converter/releases/download/v0.13.0/RX3_Face_Importer.zip)** · [Release notes](https://github.com/Chlipi667/rx3-frostbite-face-converter/releases/tag/v0.13.0) · [Changelog](CHANGELOG.md) · [Validation results](VALIDATION.md)
+**[Download RX3_Face_Importer.zip](https://github.com/Chlipi667/rx3-frostbite-face-converter/releases/download/v0.15.3/RX3_Face_Importer.zip)** · [Release notes](https://github.com/Chlipi667/rx3-frostbite-face-converter/releases/tag/v0.15.3) · [Changelog](CHANGELOG.md) · [Validation results](VALIDATION.md)
 
-Version 0.13.0 [fits the neck to the selected FC 26 head](#fc-26-neck-reconstruction) across all three available levels of detail. Use [Source files](#source-files) to review detected assets, replace individual files and check which outputs will use substitutes.
+Choose **Converter** for a full player conversion. For a FIFA 17 to FC 25 head FBX, use **[Tools → Eye Converter](#eye-converter)** to update both eye LODs before processing the file in FIFER. Switching tabs keeps the player queue and export settings.
 
 ## Install
 
@@ -24,9 +24,47 @@ If Blender reports `_NamespacePath` for `rx3_face`, disable the old entry in Pre
 
 If you need to back up the old `rx3_face` folder, close Blender and move that folder outside the add-ons directory. On Windows with Blender 5.2 the default directory is `%APPDATA%\Blender Foundation\Blender\5.2\scripts\addons`.
 
+## Tools
+
+Open the **Tools** tab in the sidebar. Each tool works independently of the converter queue, reference settings and output directory. The texture tools write beside the input and add `_1`, `_2` and so on if the name is taken. Complete head FBXs go into `converted`. Click the folder icon beside the last result to open its directory.
+
+| Tool | Choose | Result |
+| --- | --- | --- |
+| **Specmask Generator** | A face color image or a face texture RX3 | A BC4_UNORM DDS beside the color input. For example, `face_164835_0_0_color.png` produces `face_164835_0_0_specmask.dds`. |
+| **Coeff Mask Generator** | Hair color and coeff images, or a hair texture RX3 containing both maps in **Hair color** with **Coeff** empty | A BC7_UNORM DDS beside the coeff input, such as `hair_164994_0_0_coeff_masked.dds`. A numbered RX3 uses the standard FC 26 output name. |
+| **Eye Converter** | One or more complete head FBXs | Each original head and skeleton with two [FC 26 eye LODs](#eyes-and-hair) in a single FBX. |
+
+**Specmask Generator** uses the face color alone, even when an RX3 also includes a specmask. **Coeff Mask Generator** always replaces alpha in the output with High Pass detail from the hair color RGB, including the pixels behind transparency. It fits the mask to the coeff resolution and keeps the RGB channel order of loose files by default. Enable **Legacy coeff RGB** for old FIFA coeff images that need the blue channel copied to green and blue set to white. RX3 coeff maps use this conversion automatically. BC7 encoding can slightly change channel values. Both generators include mipmaps down to 1 × 1.
+
+### Eye Converter
+
+#### Head FBX · FIFA 17 to FC 25
+
+1. In Object Mode, open **Tools → Eye Converter**. Keep the **Head FBX** input and **Default** reference selected.
+2. Click **Convert Head FBX** and select one or more complete player head FBXs in the file browser. Use one player per file. The tool reads the head and both eye LODs directly. No manual import, LOD selection, year or player ID is required.
+3. Open the **converted** folder beside the originals. Pass the new head FBXs to FIFER for the next stage.
+
+For example, `heads/head_164835_0_0_mesh.fbx` produces `heads/converted/head_164835_0_0_mesh.fbx`. If that file exists, the next copy goes into `converted/var_1/`, then `converted/var_2/`. Scanning the original folder skips FBXs under `converted`.
+
+The tool reads the existing Frostbite coordinates. It uses the detailed pair to locate each iris, fits the FC 26 eye surfaces and includes both levels with the existing head LODs and skeleton. Explicit LOD names take priority over triangle counts. A missing LOD 001 is supplied from the reference. LOD 001 alone cannot supply the iris landmarks. The FBX goes through Blender's importer and exporter. The full converter's head scaling, neck reconstruction and weight transfer are skipped.
+
+The original FIFA 17–19 heads in the [Fabiański comparison](VALIDATION.md) use the same eye UV scale as FIFA 16. The tool detects that layout from geometry and both UV layers. It accounts for the original scale when sampling the iris and keeps the FC 26 mesh at its original size. FIFA 20–FC 25 already had compatible detailed eyes in this test.
+
+Some modded heads retain an older eye mesh with a shorter UV island. If a measurement falls outside that island, the tool uses a smaller symmetric interval on the affected axis of that eye and the matching FC 26 template. The iris center stays fixed during this adjustment. A missing center, conflicting 3D positions at a sampled point or less than two thirds of the required symmetric span will stop the fit. Check the first UV layer on eye LOD 000 if you see one of these errors.
+
+When an aligned head FBX has no LOD 001, Eye Converter keeps that level at the reference's own rest position. With **Default** it adjusts the central UV islands on the bundled low mesh. If you have the player's own FC 26 head, clear **Default** and select it to use the player's lower level unchanged. Existing compatible eye pairs retain both levels. Check modified UV maps and LOD transitions in game.
+
+#### Other inputs
+
+- **Other file** accepts a head RX3, an eyes-only RX3 or an FBX, OBJ, GLB or glTF model with eyes. Complete head FBXs use the same `converted` folder. For loose eyes, the new `<source>_eyes_fc26.fbx` contains both eye meshes and a skeleton. A raw head RX3 supplies the eyes only. Use **Converter** to convert the rest of that head.
+- **Scene** works in Object Mode. Select an eye mesh or let the tool find one visible pair. If several players are present, select the desired LOD 000. The tool looks for a matching LOD 001 and supplies it when missing. It selects the new pair and hides the originals under `RX3 original`. Use Undo to restore the previous scene.
+- The high-detail mesh needs both eye surfaces and a usable first UV map. A mesh named `Eyes` works without a LOD suffix. A low-detail mesh alone cannot supply the iris landmarks. The tool reuses a compatible source rig or loads one from the FC 26 reference.
+- **Auto** reads the FIFA edition from the head RX3 or from eyes loaded with **Only Import .rx3** in this version. Other loose meshes default to aligned FC 26 coordinates. Choose the correct FIFA year for raw geometry. For an eyes-only RX3 with a single UV channel, choose FIFA 14 or 15 manually.
+- Leave **Player ID** blank to use the detected ID or 0 if no ID is available. Clear **Default** to choose a custom FC 26 reference.
+
 ## Batch conversion
 
-Choose a source folder and click **Scan folder**. The scanner searches subfolders and groups files by player ID. It accepts both flat folders and extracted game layouts.
+In **Converter**, choose a source folder and click **Scan folder**. The scanner searches subfolders and groups files by player ID. It accepts both flat folders and extracted game layouts.
 
 ```text
 sceneassets/
@@ -118,13 +156,13 @@ DDS files have DX10 headers and full mip chains down to 1 × 1. Compatible face 
 
 ## Conversion settings
 
-| Source | Auto detection | Y translation | Head scale | Eye UV scale |
-| --- | --- | --- | --- | --- |
-| FIFA 14 | One eye UV layer, 4u8 bone indices | −0.02787 m | 1.055041116 | 1.66667 |
-| FIFA 15 | One eye UV layer, 4u16 bone indices | 0 | 1.055041116 | 1.66667 |
-| FIFA 16 | Two eye UV layers | 0 | 1 | 0.75 |
+| Source | Auto detection | Y translation | Head scale |
+| --- | --- | --- | --- |
+| FIFA 14 | One eye UV layer, 4u8 bone indices | −0.02787 m | 1.055041116 |
+| FIFA 15 | One eye UV layer, 4u16 bone indices | 0 | 1.055041116 |
+| FIFA 16 | Two eye UV layers | 0 | 1 |
 
-All source meshes use smooth shading. Older heads, eyes, hair, hair LOD and haircaps share the pivot (0, −0.05095, 1.7158) m. The FIFA 14 and 15 scale adjustment protects 214 vertices and scales 271 others progressively.
+All source meshes use smooth shading. Older heads, source eye landmarks, hair, hair LOD and haircaps share the pivot (0, −0.05095, 1.7158) m. The FIFA 14 and 15 scale adjustment protects 214 vertices and scales 271 others progressively.
 
 ### FC 26 neck reconstruction
 
@@ -157,7 +195,16 @@ The neck mask uses the original 1/65536 grid and accepts one unique vertex withi
 
 ### Eyes and hair
 
-Eye meshes use the Head bone at weight 1. Eye UVChannel0 scales around (0.5, 0.5). The second UV layer is preserved when present and copied from the first otherwise. Hair meshes receive a VColor1 byte color attribute on face corners.
+The converter replaces legacy eyes with both eye levels from the selected FC 26 reference. LOD 000 has 198 vertices and 320 triangles. LOD 001 has 42 vertices and 32 triangles. A custom reference without a complete compatible pair uses the bundled eyes and reports **Bundled FC 26 eyes**. Each eye has a single `Head` weight of 1.0 at both levels.
+
+- The source eye surface supplies the position and size of each iris. After FIFA alignment, the converter samples the center and spans inside UV triangles. It applies separate corrections for FIFA 14/15 and FIFA 16 calibrated on Łukasz Fabiański.
+- In the full RX3 converter, each FC 26 eye moves by translation alone. Both levels share that translation. LOD 000 adjusts only `UVChannel0` about each eye’s own tile center. The negative U tile stays separate. `UVChannel1` and both UV maps on LOD 001 retain their native values. The standalone [Eye Converter](#eye-converter) handles missing Frostbite levels separately.
+- To update an older converter FBX, select the head mesh and keep the game set to **FC 26** for already aligned geometry. A compatible native FC 26 eye pair passes through unchanged. For raw legacy models choose the original FIFA edition. **Only Import .rx3** still loads the original meshes.
+- If the converter cannot find a unique iris point or the requested size falls outside the sampling range, it reports an error for that player. Inspect the first eye UV layer and source game setting.
+
+The add-on does not modify the game's shared eye texture. The measurements use UV landmarks. Verify the upper iris during blinking in game, especially after further conversion to FC 27.
+
+Hair meshes receive a VColor1 byte color attribute on face corners.
 
 | Hair transfer | CLI argument |
 | --- | --- |
@@ -181,18 +228,22 @@ Use Python 3.13 with `bpy==5.2.2` or `bpy==5.3.1` in a separate environment. Run
 
 ```sh
 python build_addon.py
-python -m unittest test_files test_rx3 test_hair test_neck test_uv_match test_uv_patch test_sources test_textures
+python -m unittest test_files test_rx3 test_hair test_neck test_uv_match test_uv_patch test_sources test_textures test_eyes test_tools
+python check_tools.py /path/to/fixtures-with-textures RX3_Face_Importer.zip
+python check_frostbite.py RX3_Face_Importer.zip /path/to/heads/head_*.fbx
+python check_frostbite_iris.py RX3_Face_Importer.zip /path/to/fabianski-17-25 /path/to/26/head_164835_0_0_mesh.fbx /path/to/new-results
 python check_overlaps.py /path/to/fixtures --extended
 python check_fabianski.py /path/to/fixtures
 python check_loose.py /path/to/fixtures/16
 python check_sources.py /path/to/fixtures-with-textures/16 /path/to/face_158023_0_0_0_0_0_0_0_0_textures.rx3 /path/to/new-test-output
 python check_conversion.py /path/to/fixtures /path/to/new-output
+python check_eyes.py /path/to/fixtures /path/to/new-eye-output
 python check_neck.py /path/to/new-neck-output /path/to/head_52649_0.rx3 /path/to/head_52652_0.rx3
 python check_batch.py /path/to/fixtures RX3_Face_Importer.zip
 python check_upgrade.py previous.zip RX3_Face_Importer.zip
 python check_restart.py
 ```
 
-The geometry reader supports uncompressed PC RX3l. The texture reader also supports chunkzip v2 and DXT1, DXT3, DXT5 and BC5 rasters with power-of-two dimensions up to 4096. RX3b is unsupported. The reference needs a rigged head_mat mesh with matching UV topology and a Head bone. Eye LOD 001 uses Decimate. Calibration used Łukasz Fabiański's FIFA 15 and 16 models. Run `python calibrate_neck.py old/head_164835_0.rx3 new/head_164835_0.rx3` to reproduce the mask. Results on other topologies, common eye textures and in-game animations require separate validation. FC 27 morph export is outside this version.
+The geometry reader supports uncompressed PC RX3l. The texture reader also supports chunkzip v2 and DXT1, DXT3, DXT5 and BC5 rasters with power-of-two dimensions up to 4096. RX3b is unsupported. The reference needs a rigged head_mat mesh with matching UV topology and a Head bone. Neck calibration used Łukasz Fabiański's FIFA 15 and 16 models. Run `python calibrate_neck.py old/head_164835_0.rx3 new/head_164835_0.rx3` to reproduce the mask. Results on other topologies, common eye textures and in-game animations require separate validation. FC 27 morph export is outside this version.
 
 The RX3 layout was studied using FIFA 3D Importer/Exporter 0.70.0a by Death GOD 7 and arti-10.

@@ -5,6 +5,7 @@ import sys
 import bpy
 import rx3_face
 from mathutils.kdtree import KDTree
+from rx3_face.models import _part
 from rx3_face.neck_match import neck_weights
 from rx3_face.reader import parse, DESCRIPTION, VERTICES, INDICES
 
@@ -52,10 +53,12 @@ def reference_positions():
     for i, (u, v) in uv.items():
         tree.insert((u, 1-v, 0), i)
     tree.balance()
-    return tree, points
+    eyes = sorted((o for o in bpy.data.objects if o.name.startswith("eyes_mat:")),
+                  key=lambda o: -len(o.data.vertices))
+    return tree, points, [_part(obj) for obj in eyes]
 
 
-tree, reference = reference_positions()
+tree, reference, native_eyes = reference_positions()
 
 
 def verify(obj, kind, part, year):
@@ -68,6 +71,7 @@ def verify(obj, kind, part, year):
     if kind == "eyes":
         assert obj.vertex_groups.keys() == ["Head"]
         assert all(v.groups[0].weight == 1 for v in mesh.vertices)
+        assert [tuple(p.vertices) for p in mesh.polygons] == part.faces
     elif kind == "head":
         assert not mesh.color_attributes
     else:
@@ -86,9 +90,9 @@ def verify(obj, kind, part, year):
         assert sum(w <= .3 for w in mask) == 324
     for v, point in zip(mesh.vertices, part.positions):
         x, y, z = point
-        expected = (x, y-.02787 if year == "14" else y, z)
+        expected = (x, y-.02787 if year == "14" and kind != "eyes" else y, z)
         w = mask[v.index] if kind == "head" else 1
-        if year != "16":
+        if year != "16" and kind != "eyes":
             expected = tuple(q + w*(scale_xyz-1)*(q-c) for q, c in zip(expected, pivot))
         if w < 1:
             _, j, distance = tree.find((*part.channels["t0"][v.index], 0))
@@ -100,9 +104,6 @@ def verify(obj, kind, part, year):
         channel = part.channels.get(f"t{j}", part.channels["t0"])
         for loop in mesh.loops:
             u, v = channel[loop.vertex_index]
-            if kind == "eyes" and (j == 0 or "t1" not in part.channels):
-                scale = .75 if year == "16" else 1.66667
-                u, v = .5+(u-.5)*scale, .5+(v-.5)*scale
             x, y = layer.uv[loop.index].vector
             assert abs(x-u) < 1e-6 and abs(y-(1-v)) < 1e-6, (kind, j, x, y, u, v)
 
@@ -113,7 +114,7 @@ def check(year, bald=False, shift=None):
     lod = next((root/year).rglob("hairlod_*.rx3"))
     ref = next((root/"26").glob("head*.fbx"))
     folder = output/("cap_only" if bald else year)
-    face, eyes = parse(head.read_bytes())
+    face, _ = parse(head.read_bytes())
     strands, cap = parse(hair.read_bytes())
     low, = parse(lod.read_bytes())
     if bald:
@@ -129,7 +130,7 @@ def check(year, bald=False, shift=None):
             output=str(folder), hair_mode=mode, **options)
     assert status == {"FINISHED"}
     expected = {"head": [("head", 0, face), ("head", 1, 1410), ("head", 2, 636),
-                         ("eyes", 0, eyes), ("eyes", 1, 32)],
+                         ("eyes", 0, native_eyes[0]), ("eyes", 1, native_eyes[1])],
                 "hair": [("hairlod", 0, low)] if bald else
                         [("hair", 0, strands), ("hairlod", 1, low)],
                 "haircap": [("haircap", 0, cap)]}

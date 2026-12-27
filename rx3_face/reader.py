@@ -92,6 +92,16 @@ def _repair_hair_faces(part):
     part.faces = faces
 
 
+def source_year(head, eyes):
+    if "t1" in eyes.channels:
+        return "16"
+    if head.bone_index_format == "4u8":
+        return "14"
+    if head.bone_index_format == "4u16":
+        return "15"
+    raise ValueError("Cannot detect FIFA edition. Select Source game manually.")
+
+
 def parse(data, strip=False, *, hair=False):
     if data[:8] == b"chunkzip":
         raise ValueError("Compressed chunkzip RX3 is not supported yet")
